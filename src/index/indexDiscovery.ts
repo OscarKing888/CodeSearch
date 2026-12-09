@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import { IndexMeta } from './types';
+import { registryLockKey } from './IndexRegistry';
 import { canonicalPathKey } from './sharedIndexStorage';
 import { sameWorkspaceRoots } from './workspaceRoots';
 import {
@@ -122,21 +123,17 @@ export async function loadPeerRegistryIndexes(
   localRegistryPath: string,
   registryCandidates?: DiscoveredRegistry[]
 ): Promise<PeerIndexEntry[]> {
-  const localKey = canonicalPathKey(localRegistryPath);
   const found = await findExistingRegistries(registryCandidates);
-  const seenRegistryPaths = new Set<string>();
+  const seenRegistryPaths = new Set([await registryLockKey(localRegistryPath)]);
   const byDbPath = new Map<string, PeerIndexEntry>();
 
   for (const registry of found) {
-    const registryKey = canonicalPathKey(registry.path);
-    if (registryKey === localKey || seenRegistryPaths.has(registryKey)) {
-      continue;
-    }
-    seenRegistryPaths.add(registryKey);
-
     let indexes: IndexMeta[];
     try {
+      const registryKey = await registryLockKey(registry.path);
+      if (seenRegistryPaths.has(registryKey)) continue;
       indexes = await loadRegistryIndexes(registry.path);
+      seenRegistryPaths.add(registryKey);
     } catch {
       // A peer IDE may be replacing its registry while discovery runs.
       continue;

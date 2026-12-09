@@ -64,9 +64,14 @@ async function testLoadPeerRegistryIndexes(): Promise<void> {
     fs.mkdirSync(path.dirname(brokenRegistry), { recursive: true });
     fs.writeFileSync(brokenRegistry, '{ not valid json', 'utf8');
 
+    const localAlias = path.join(temp, 'local-alias');
+    const vscodeAlias = path.join(temp, 'vscode-alias');
+    fs.symlinkSync(path.dirname(localRegistry), localAlias, 'junction');
+    fs.symlinkSync(path.dirname(vscodeRegistry), vscodeAlias, 'junction');
     const peers = await loadPeerRegistryIndexes(localRegistry, [
       { source: 'vscode:oscarking888.ace-code-search', path: vscodeRegistry },
-      { source: 'vscode:OscarKing888.ace-code-search', path: vscodeRegistry },
+      { source: 'vscode:OscarKing888.ace-code-search', path: path.join(vscodeAlias, 'registry.json') },
+      { source: 'current-ide-alias', path: path.join(localAlias, 'registry.json') },
       { source: 'cursor:oscarking888.ace-code-search', path: cursorRegistry },
       { source: 'broken:oscarking888.ace-code-search', path: brokenRegistry },
       { source: 'current-ide', path: localRegistry },

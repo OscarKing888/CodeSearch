@@ -1004,21 +1004,7 @@ export class IndexManager extends EventEmitter {
         : await acquireDeletionLease(dbPath, `${this.writerLabel} (delete index)`);
       if (!access.acquired) return { status: 'busy', owner: access.owner };
       try {
-        const seen = new Set([canonicalPathKey(this.registry.getPath())]);
-        const peers: IndexRegistry[] = [];
-        for (const registryPath of peerRegistryPaths) {
-          const key = canonicalPathKey(registryPath);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          try {
-            await fs.promises.access(registryPath);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-            throw error;
-          }
-          peers.push(new IndexRegistry(path.dirname(registryPath)));
-        }
-        const removed = await removeRegisteredIndex(this.registry, peers, target, source, attachedTarget, async () => {
+        const removed = await removeRegisteredIndex(this.registry, peerRegistryPaths, target, source, attachedTarget, async () => {
           this.assertActive();
           if (writer) this.writerLeases.delete(writer);
           for (const { service } of attached) await this.detachSecondaryUnlocked(service.id);

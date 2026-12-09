@@ -520,6 +520,14 @@ async function runForceDeleteTests(): Promise<void> {
     peer.upsert(makeCatalogMeta('peer-alias', dbPath));
     peer.upsert(makeCatalogMeta(alias.id, primary.getDbPath()));
     await peer.save();
+    const localCatalogAlias = path.join(temp, 'local-catalog-alias');
+    const peerCatalogAlias = path.join(temp, 'peer-catalog-alias');
+    fs.symlinkSync(path.dirname(registry.getPath()), localCatalogAlias, 'junction');
+    fs.symlinkSync(path.dirname(peer.getPath()), peerCatalogAlias, 'junction');
+    const localAliasPath = path.join(localCatalogAlias, 'registry.json');
+    assert.strictEqual((await manager.forceDeleteIndex(alias, {
+      source: 'peer', peerRegistryPaths: [localAliasPath],
+    })).status, 'changed', 'an alias of the local catalog cannot confirm a peer-only deletion');
 
     const stream = new SearchService(secondary).searchStreaming('forceMarker', {
       caseSensitive: false, phraseSearch: true, contextLines: 0, maxResults: 90,
@@ -529,7 +537,9 @@ async function runForceDeleteTests(): Promise<void> {
     assert.ok(!first.done && first.value.hits.length > 0 && !first.value.done);
     const connection = secondary.getDatabase()!;
     try {
-      const result = await manager.forceDeleteIndex(alias, { peerRegistryPaths: [peer.getPath(), peer.getPath()] });
+      const result = await manager.forceDeleteIndex(alias, {
+        peerRegistryPaths: [peer.getPath(), localAliasPath, path.join(peerCatalogAlias, 'registry.json')],
+      });
       assert.strictEqual(result.status, 'deleted');
       assert.strictEqual(connection.open, false, 'a suspended search must release its native handle');
     } finally {

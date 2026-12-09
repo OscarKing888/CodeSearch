@@ -10,6 +10,19 @@ const REGISTRY_LOCK_RETRY_DELAY_MS = 25;
 const REGISTRY_LOCK_MAX_ATTEMPTS = 400;
 const REGISTRY_LOCK_STALE_TIMEOUT_MS = 5_000;
 
+/** The writer lock lives in the catalog directory, which survives atomic registry.json replacements. */
+export async function registryLockKey(registryPath: string): Promise<string> {
+  const directory = path.dirname(registryPath);
+  try {
+    const stat = await fs.promises.stat(directory, { bigint: true });
+    if (stat.ino !== 0n) return `directory:${stat.dev}:${stat.ino}`;
+    return canonicalPathKey(await fs.promises.realpath(directory));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return canonicalPathKey(directory);
+  }
+}
+
 export class IndexRegistry {
   private registryPath: string;
   private data: IndexRegistryData = { indexes: [] };

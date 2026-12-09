@@ -1,9 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { IndexRegistry } from './IndexRegistry';
+import { IndexRegistry, registryLockKey } from './IndexRegistry';
 import { acquireIndexWriterLease, IndexWriterLease } from './IndexWriterLease';
 import { indexDataPaths } from './indexDiskUsage';
-import { canonicalPathKey, samePath } from './sharedIndexStorage';
+import { samePath } from './sharedIndexStorage';
 import { IndexMeta } from './types';
 import { openDatabase } from '../native/betterSqlite3';
 
@@ -102,17 +102,25 @@ async function checkIndexDataForDeletion(dbPath: string): Promise<void> {
  */
 export async function removeRegisteredIndex(
   local: IndexRegistry,
-  peers: readonly IndexRegistry[],
+  peerRegistryPaths: readonly string[],
   target: Pick<IndexMeta, 'id' | 'dbPath'>,
   source: 'local' | 'peer',
   attachedTarget: boolean,
   deleteFiles: () => Promise<void>
 ): Promise<boolean> {
-  const registries = [local, ...peers].sort((a, b) => {
-    const left = canonicalPathKey(a.getPath());
-    const right = canonicalPathKey(b.getPath());
-    return left < right ? -1 : left > right ? 1 : 0;
-  });
+  // A new IDE profile can delete a peer index before its own catalog exists.
+  await fs.promises.mkdir(path.dirname(local.getPath()), { recursive: true });
+  const byLock = new Map([[await registryLockKey(local.getPath()), local]]);
+  for (const registryPath of new Set(peerRegistryPaths)) {
+    try {
+      await fs.promises.access(registryPath);
+      const key = await registryLockKey(registryPath);
+      if (!byLock.has(key)) byLock.set(key, new IndexRegistry(path.dirname(registryPath)));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  const registries = [...byLock.keys()].sort().map(key => byLock.get(key)!);
   let found = source === 'local' && attachedTarget;
   const visit = async (index: number): Promise<boolean> => {
     if (index === registries.length) {
