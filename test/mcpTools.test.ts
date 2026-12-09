@@ -204,12 +204,13 @@ async function testHandlersAndBuildState(): Promise<void> {
       readClassHierarchyDefaultMaxNodes: async () => 2,
     });
 
-    const listed = handlers.listIndexes();
+    const listed = await handlers.listIndexes();
     assert.strictEqual(listed.isError, undefined);
     const listPayload = JSON.parse(listed.content[0].text) as {
       indexes: Array<{
         id: string;
         dbPath: string;
+        diskUsageBytes: number;
         partialIndex: boolean;
         buildState: string;
       }>;
@@ -217,6 +218,9 @@ async function testHandlersAndBuildState(): Promise<void> {
     };
     assert.strictEqual(listPayload.indexes.length, 1);
     assert.strictEqual(path.resolve(listPayload.indexes[0].dbPath), path.resolve(dbPath));
+    const size = [dbPath, `${dbPath}-wal`, `${dbPath}-shm`, `${dbPath}-journal`]
+      .reduce((sum, file) => sum + (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0), 0);
+    assert.strictEqual(listPayload.indexes[0].diskUsageBytes, size);
     assert.strictEqual(listPayload.indexes[0].partialIndex, false);
     assert.strictEqual(listPayload.indexes[0].buildState, 'complete');
     assert.deepStrictEqual(listPayload.warnings, []);

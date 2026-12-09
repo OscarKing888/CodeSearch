@@ -225,7 +225,7 @@ async function main(): Promise<void> {
     {
       title: 'List Indexes',
       description:
-        'List Ace Code Search SQLite indexes available to this MCP session (id, name, dbPath, roots, token count).',
+        'List Ace Code Search SQLite indexes available to this MCP session (id, name, dbPath, roots, token count, diskUsageBytes).',
       annotations: readOnlyAnnotations,
     },
     async (args) =>

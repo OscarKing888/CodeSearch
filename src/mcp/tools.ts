@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { withIndexDiskUsage } from '../index/indexDiskUsage';
 import { ReadonlyClassHierarchyLoader } from '../hierarchy/ReadonlyClassHierarchyLoader';
 import {
   ClassHierarchyNodeLimit,
@@ -207,11 +208,14 @@ export class McpToolHandlers {
     await this.classHierarchyLoader.dispose();
   }
 
-  listIndexes(): McpToolResult {
+  async listIndexes(): Promise<McpToolResult> {
+    const indexes = this.session.listIndexes();
+    const workspaceRoots = this.session.getWorkspaceRoots();
+    const warnings = this.session.listWarnings();
     return toolJson({
-      indexes: this.session.listIndexes(),
-      workspaceRoots: this.session.getWorkspaceRoots(),
-      warnings: this.session.listWarnings(),
+      indexes: await withIndexDiskUsage(indexes),
+      workspaceRoots,
+      warnings,
       note: 'Results come from Ace Code Search SQLite index snapshots, not a live filesystem walk.',
     });
   }

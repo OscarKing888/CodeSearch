@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { IndexManager } from '../index/IndexManager';
+import { withIndexDiskUsage } from '../index/indexDiskUsage';
 import { loadPeerRegistryIndexes, PeerIndexEntry } from '../index/indexDiscovery';
 import {
   attachExternalIndex,
@@ -37,6 +38,7 @@ export class IndexManagePanel {
   private manager!: IndexManager;
   private workspaceContext!: IndexManagementWorkspaceContext;
   private bindingGeneration = 0;
+  private listRequest = 0;
   private activeOperationGeneration: number | undefined;
   private externalIndexes: PeerIndexEntry[] = [];
   private externalIndexesLoadedAt = 0;
@@ -213,6 +215,7 @@ export class IndexManagePanel {
     if (!this.panel || !this.isCurrentBinding(binding)) {
       return;
     }
+    const request = ++this.listRequest;
     const externalIndexes = await this.refreshExternalIndexes(binding);
     if (!this.panel || !this.isCurrentBinding(binding)) {
       return;
@@ -222,13 +225,15 @@ export class IndexManagePanel {
       binding.workspaceContext,
       externalIndexes
     );
-    if (!this.panel || !this.isCurrentBinding(binding)) {
+    const indexes = await withIndexDiskUsage(payload.indexes);
+    if (!this.panel || !this.isCurrentBinding(binding) || request !== this.listRequest) {
       return;
     }
     await this.panel.webview.postMessage({
       type: 'indexes',
       translations: vscode.l10n.bundle,
       ...payload,
+      indexes,
     });
   }
 

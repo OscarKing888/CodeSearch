@@ -1,6 +1,10 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
+import { readIndexDiskUsage } from '../src/index/indexDiskUsage';
 import { IndexMeta } from '../src/index/types';
+import { formatIndexSize } from '../src/ui/formatIndexSize';
 import { mergeIndexCatalog } from '../src/ui/indexCatalog';
 
 function meta(id: string, dbPath: string, name = id): IndexMeta {
@@ -17,7 +21,7 @@ function meta(id: string, dbPath: string, name = id): IndexMeta {
   };
 }
 
-function run(): void {
+async function run(): Promise<void> {
   const root = path.resolve('index-catalog-test');
   const activePath = path.join(root, 'active.db');
   const availablePath = path.join(root, 'available.db');
@@ -80,7 +84,36 @@ function run(): void {
     'external peer entries append after local/active and lose same-path collisions'
   );
 
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-catalog-size-'));
+  try {
+    const db = path.join(temp, 'index.db');
+    assert.strictEqual(await readIndexDiskUsage(db), null);
+    fs.writeFileSync(db, '');
+    assert.strictEqual(await readIndexDiskUsage(db), 0);
+    fs.writeFileSync(db, Buffer.alloc(1024));
+    fs.writeFileSync(`${db}-wal`, Buffer.alloc(128));
+    fs.writeFileSync(`${db}-shm`, Buffer.alloc(64));
+    fs.writeFileSync(`${db}-journal`, Buffer.alloc(32));
+    fs.writeFileSync(`${db}.writer.lock`, 'excluded');
+    assert.strictEqual(await readIndexDiskUsage(db), 1248);
+    fs.unlinkSync(db);
+    assert.strictEqual(await readIndexDiskUsage(db), 224, 'orphaned SQLite files still occupy disk space');
+    fs.mkdirSync(db);
+    assert.strictEqual(await readIndexDiskUsage(db), null, 'an invalid path must not appear as zero');
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+
+  assert.strictEqual(formatIndexSize(0, 'en'), '0 KB');
+  assert.strictEqual(formatIndexSize(1, 'en'), '0.001 KB');
+  assert.strictEqual(formatIndexSize(1536, 'zh-CN'), '1.5 KB');
+  assert.strictEqual(formatIndexSize(1024 ** 2, 'en'), '1 MB');
+  assert.strictEqual(formatIndexSize(1.5 * 1024 ** 2, 'de'), '1,5 MB');
+  assert.strictEqual(formatIndexSize(1024 ** 3, 'zh-TW'), '1 GB');
   console.log('indexCatalog tests passed');
 }
 
-run();
+run().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -1,4 +1,6 @@
 {
+  "Disk usage": "占用空间",
+  "Unavailable": "无法获取",
   "Available indexes": "可用索引",
   "Known databases outside the current search scope.": "当前搜索范围之外的索引数据库。",
   "Filter available indexes": "筛选可用索引",

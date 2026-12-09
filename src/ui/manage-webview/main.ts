@@ -1,3 +1,5 @@
+import { formatIndexSize } from '../formatIndexSize';
+
 declare function acquireVsCodeApi(): {
   postMessage(message: unknown): void;
 };
@@ -16,6 +18,7 @@ interface IndexListItem {
   name: string;
   displayTitle: string;
   dbPath: string;
+  diskUsageBytes: number | null;
   rootDirs: string[];
   readOnly: boolean;
   requestedReadOnly: boolean;
@@ -405,6 +408,7 @@ function renderPrimaryCard(item: IndexListItem): string {
       </div>
       <div class="item-meta">
         ${renderStatus(item)}
+        ${renderDiskUsage(item)}
         <span><span class="meta-label">Database</span><span class="path">${esc(item.dbPath)}</span></span>
       </div>
       <div class="action-row">${renderActions(item)}</div>
@@ -422,7 +426,7 @@ function renderSecondaryRow(item: IndexListItem): string {
           <div class="item-badges">${renderBadges(item, 'secondary')}</div>
         </div>
         <div class="item-subtitle">${esc(item.name)} · ${esc(item.dbPath)}</div>
-        <div class="item-meta">${renderStatus(item)}</div>
+        <div class="item-meta">${renderStatus(item)}${renderDiskUsage(item)}</div>
       </div>
       <div class="action-row">${renderActions(item)}</div>
     </article>`;
@@ -438,7 +442,7 @@ function renderAvailableCard(item: IndexListItem): string {
       </header>
       <div class="item-badges">${renderBadges(item, 'available')}</div>
       <div><span class="meta-label">${esc(t('Database'))}</span><span class="path">${esc(item.dbPath)}</span></div>
-      <div class="item-meta">${renderStatus(item)}</div>
+      <div class="item-meta">${renderStatus(item)}${renderDiskUsage(item)}</div>
       <div class="action-row">${renderActions(item)}</div>
     </article>`;
 }
@@ -456,6 +460,13 @@ function renderBadges(item: IndexListItem, usage: IndexUsage): string {
     badges.push(`<span class="badge progress-badge" data-progress-id="${esc(item.id)}">Working</span>`);
   }
   return badges.join('');
+}
+
+function renderDiskUsage(item: IndexListItem): string {
+  const size = item.diskUsageBytes == null
+    ? t('Unavailable')
+    : formatIndexSize(item.diskUsageBytes, availableEl.closest('section')?.lang || 'en');
+  return `<span class="disk-usage"><span>${esc(t('Disk usage'))}</span> <strong>${esc(size)}</strong></span>`;
 }
 
 function renderStatus(item: IndexListItem): string {

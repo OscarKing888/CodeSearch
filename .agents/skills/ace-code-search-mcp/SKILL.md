@@ -31,7 +31,7 @@ The Codex/Cursor launcher starts with the client `node` command, but before load
 
 ## Workflow
 
-1. Call `list_indexes`; inspect both `indexes` and `warnings`.
+1. Call `list_indexes`; inspect both `indexes` and `warnings`. Each index reports `diskUsageBytes` for the database and its SQLite sidecars, or `null` if unavailable.
 2. If more than one index is available, pass the matching `id` as `indexId`; do not rely on duplicate names such as `Primary`.
 3. Call `search_code` with the narrowest useful query and options.
 4. If needed, call `read_indexed_file` with the returned `localPath` and a small line range.
