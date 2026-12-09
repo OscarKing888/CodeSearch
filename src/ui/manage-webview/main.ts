@@ -92,6 +92,7 @@ let indexingRules: IndexingRules = {
   unrealCoreDirs: [],
 };
 let allIndexes: IndexListItem[] = [];
+let translations: Record<string, string> = {};
 let filterText = '';
 let selectedInspectorId: string | undefined;
 let pendingMutation: PendingMutation | undefined;
@@ -157,6 +158,7 @@ window.addEventListener('message', (event) => {
       resetWorkspaceDraftState();
     }
     workspace = nextWorkspace;
+    translations = msg.translations ?? {};
     indexingRules = msg.indexingRules ?? indexingRules;
     allIndexes = msg.indexes ?? [];
     seedDrafts(allIndexes);
@@ -352,11 +354,11 @@ function renderIndexes(): void {
     ? renderPrimaryCard(primary)
     : '<div class="empty compact">No Primary index is open. Use the shared database or choose an existing index.</div>';
   secondaryEl.innerHTML = secondaries.length
-    ? secondaries.map((item) => renderIndexRow(item, 'secondary')).join('')
+    ? secondaries.map(renderSecondaryRow).join('')
     : '<div class="empty compact">No Secondary indexes are included.</div>';
   availableEl.innerHTML = filteredAvailable.length
-    ? filteredAvailable.map((item) => renderIndexRow(item, 'available')).join('')
-    : `<div class="empty compact">${filterText ? 'No matching available indexes.' : 'No other known indexes.'}</div>`;
+    ? filteredAvailable.map(renderAvailableCard).join('')
+    : `<div class="empty compact">${esc(t(filterText ? 'No matching available indexes.' : 'No other known indexes.'))}</div>`;
   secondaryCountEl.textContent = String(secondaries.length);
   availableCountEl.textContent = filterText
     ? `${filteredAvailable.length}/${available.length}`
@@ -409,15 +411,15 @@ function renderPrimaryCard(item: IndexListItem): string {
     </article>`;
 }
 
-function renderIndexRow(item: IndexListItem, usage: 'secondary' | 'available'): string {
+function renderSecondaryRow(item: IndexListItem): string {
   const selected = item.id === selectedInspectorId;
   const stateClass = item.exists ? '' : ' missing';
   return `
-    <article class="index-row ${usage}-row${selected ? ' selected' : ''}${stateClass}" data-card-id="${esc(item.id)}" aria-label="${usage === 'secondary' ? 'Secondary' : 'Available'} index ${esc(item.displayTitle)}">
+    <article class="index-row secondary-row${selected ? ' selected' : ''}${stateClass}" data-card-id="${esc(item.id)}" aria-label="Secondary index ${esc(item.displayTitle)}">
       <div class="item-main">
         <div class="item-header">
           <div class="item-title">${esc(item.displayTitle)}</div>
-          <div class="item-badges">${renderBadges(item, usage)}</div>
+          <div class="item-badges">${renderBadges(item, 'secondary')}</div>
         </div>
         <div class="item-subtitle">${esc(item.name)} · ${esc(item.dbPath)}</div>
         <div class="item-meta">${renderStatus(item)}</div>
@@ -426,12 +428,26 @@ function renderIndexRow(item: IndexListItem, usage: 'secondary' | 'available'): 
     </article>`;
 }
 
+function renderAvailableCard(item: IndexListItem): string {
+  const id = esc(item.id);
+  return `
+    <article class="available-card${item.id === selectedInspectorId ? ' selected' : ''}" data-card-id="${id}" aria-labelledby="available-title-${id}">
+      <header>
+        <h3 class="item-title" id="available-title-${id}">${esc(item.name)}</h3>
+        ${item.displayTitle !== item.name ? `<div class="item-subtitle">${esc(item.displayTitle)}</div>` : ''}
+      </header>
+      <div class="item-badges">${renderBadges(item, 'available')}</div>
+      <div><span class="meta-label">${esc(t('Database'))}</span><span class="path">${esc(item.dbPath)}</span></div>
+      <div class="item-meta">${renderStatus(item)}</div>
+      <div class="action-row">${renderActions(item)}</div>
+    </article>`;
+}
+
 function renderBadges(item: IndexListItem, usage: IndexUsage): string {
   const badges: string[] = [];
   if (usage === 'primary') badges.push('<span class="badge primary">Primary</span>');
   if (usage === 'secondary') badges.push('<span class="badge secondary">Secondary</span>');
-  if (usage === 'available') badges.push('<span class="badge muted">Available</span>');
-  if (item.isShared) badges.push('<span class="badge shared">Shared path</span>');
+  if (item.isShared) badges.push(`<span class="badge shared">${esc(t('Shared path'))}</span>`);
   if (item.external && item.sourceLabel) {
     badges.push(`<span class="badge external">${esc(item.sourceLabel)}</span>`);
   }
@@ -443,7 +459,7 @@ function renderBadges(item: IndexListItem, usage: IndexUsage): string {
 }
 
 function renderStatus(item: IndexListItem): string {
-  return `<span class="status-line"><span class="status-dot ${statusClass(item.status)}" data-status-dot-id="${esc(item.id)}"></span><span data-status-id="${esc(item.id)}">${esc(item.statusMessage)}</span></span>`;
+  return `<span class="status-line"><span class="status-dot ${statusClass(item.status)}" data-status-dot-id="${esc(item.id)}"></span><span data-status-id="${esc(item.id)}">${esc(t(item.statusMessage))}</span></span>`;
 }
 
 function renderActions(item: IndexListItem): string {
@@ -452,16 +468,16 @@ function renderActions(item: IndexListItem): string {
     if (editingRename.has(item.id)) {
       actions.push(`
       <div class="rename-row" data-id="${esc(item.id)}">
-        <label class="sr-only" for="rename-${esc(item.id)}">Index name</label>
+        <label class="sr-only" for="rename-${esc(item.id)}">${esc(t('Index name'))}</label>
         <input id="rename-${esc(item.id)}" type="text" class="rename-input" value="${esc(renameDrafts.get(item.id) ?? item.name)}" />
-        <button type="button" class="btn btn-primary rename-save" data-id="${esc(item.id)}">Save</button>
-        <button type="button" class="btn rename-cancel" data-id="${esc(item.id)}">Cancel</button>
+        <button type="button" class="btn btn-primary rename-save" data-id="${esc(item.id)}">${esc(t('Save'))}</button>
+        <button type="button" class="btn rename-cancel" data-id="${esc(item.id)}">${esc(t('Cancel'))}</button>
       </div>`);
     } else {
-      actions.push(`<button type="button" class="btn btn-quiet rename-start" data-id="${esc(item.id)}">Rename</button>`);
+      actions.push(`<button type="button" class="btn btn-quiet rename-start" data-id="${esc(item.id)}">${esc(t('Rename'))}</button>`);
     }
   }
-  actions.push(`<button type="button" class="btn settings-select" data-id="${esc(item.id)}" aria-controls="indexInspector" aria-expanded="${item.id === selectedInspectorId}" aria-pressed="${item.id === selectedInspectorId}">Settings</button>`);
+  actions.push(`<button type="button" class="btn settings-select" data-id="${esc(item.id)}" aria-controls="indexInspector" aria-expanded="${item.id === selectedInspectorId}" aria-pressed="${item.id === selectedInspectorId}">${esc(t('Settings'))}</button>`);
   if (item.canRefresh) {
     actions.push(`<button type="button" class="btn refresh-btn" data-id="${esc(item.id)}">Refresh</button>`);
   }
@@ -469,10 +485,10 @@ function renderActions(item: IndexListItem): string {
     actions.push(`<button type="button" class="btn detach-btn" data-id="${esc(item.id)}">Close</button>`);
   }
   if (item.usage === 'available' && item.exists) {
-    actions.unshift(`<button type="button" class="btn btn-primary attach-btn" data-id="${esc(item.id)}">Open in search</button>`);
+    actions.unshift(`<button type="button" class="btn btn-primary attach-btn" data-id="${esc(item.id)}">${esc(t('Open in search'))}</button>`);
   }
   if (item.usage === 'available' && !item.external) {
-    actions.push(`<button type="button" class="btn btn-danger delete-btn" data-id="${esc(item.id)}" title="Permanently delete the database and its index data">Delete</button>`);
+    actions.push(`<button type="button" class="btn btn-danger delete-btn" data-id="${esc(item.id)}" title="${esc(t('Permanently delete the database and its index data'))}">${esc(t('Delete'))}</button>`);
   }
   return actions.join('');
 }
@@ -616,7 +632,7 @@ function renderInspector(): void {
             <span class="meta-label">Requested access</span>
             <div class="access-value">${esc(requestedAccess)}</div>
             <span class="meta-label">Effective access</span>
-            <div class="access-value" data-access-id="${esc(item.id)}">${esc(effectiveAccess)}</div>
+            <div class="access-value"${item.usage === 'available' ? '' : ` data-access-id="${esc(item.id)}"`}>${esc(effectiveAccess)}</div>
             <div class="access-note" data-writer-id="${esc(item.id)}">${esc(writerNote)}</div>
             <span class="meta-label">Database</span>
             <span class="path">${esc(item.dbPath)}</span>
@@ -773,13 +789,13 @@ function applyProgress(items: ProgressItem[], primary: WorkspaceSummary['primary
     index.writerLabel = update.writerLabel;
 
     for (const statusNode of Array.from(listEl.querySelectorAll(`[data-status-id="${cssEsc(index.id)}"]`))) {
-      statusNode.textContent = update.statusMessage;
+      statusNode.textContent = t(update.statusMessage);
     }
     for (const dotNode of Array.from(listEl.querySelectorAll(`[data-status-dot-id="${cssEsc(index.id)}"]`))) {
       dotNode.className = `status-dot ${statusClass(update.status)}`;
     }
     for (const accessNode of Array.from(listEl.querySelectorAll(`[data-access-id="${cssEsc(index.id)}"]`))) {
-      accessNode.textContent = index.usage === 'available' ? 'Not open in this workspace' : accessLabel(index);
+      accessNode.textContent = accessLabel(index);
     }
     for (const writerNode of Array.from(listEl.querySelectorAll(`[data-writer-id="${cssEsc(index.id)}"]`))) {
       writerNode.textContent = accessNote(index);
@@ -811,7 +827,7 @@ function applyProgress(items: ProgressItem[], primary: WorkspaceSummary['primary
 
 function accessLabel(item: IndexListItem): string {
   if (item.usage === 'available') {
-    return item.requestedReadOnly ? 'Read-only config' : 'Automatic access';
+    return t(item.requestedReadOnly ? 'Read-only config' : 'Automatic access');
   }
   if (!item.readOnly) return 'Writable';
   if (!item.requestedReadOnly) return item.writerLabel ? `Reader · ${item.writerLabel} writes` : 'Reader · writer busy';
@@ -838,6 +854,10 @@ function statusClass(status: IndexStatus): string {
     case 'missing':
       return status;
   }
+}
+
+function t(message: string): string {
+  return Object.prototype.hasOwnProperty.call(translations, message) ? translations[message] : message;
 }
 
 function esc(value: string): string {

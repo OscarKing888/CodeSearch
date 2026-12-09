@@ -1,0 +1,21 @@
+{
+  "Available indexes": "可用索引",
+  "Known databases outside the current search scope.": "目前搜尋範圍以外的索引資料庫。",
+  "Filter available indexes": "篩選可用索引",
+  "No matching available indexes.": "沒有符合篩選條件的索引。",
+  "No other known indexes.": "沒有其他已知索引。",
+  "Database": "資料庫",
+  "Available": "可用",
+  "Database missing": "缺少資料庫檔案",
+  "Shared path": "共用路徑",
+  "Read-only config": "唯讀設定",
+  "Automatic access": "自動存取",
+  "Index name": "索引名稱",
+  "Save": "儲存",
+  "Cancel": "取消",
+  "Rename": "重新命名",
+  "Settings": "設定",
+  "Open in search": "加入搜尋",
+  "Permanently delete the database and its index data": "永久刪除此資料庫及其索引資料",
+  "Delete": "刪除"
+}

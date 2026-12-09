@@ -225,7 +225,11 @@ export class IndexManagePanel {
     if (!this.panel || !this.isCurrentBinding(binding)) {
       return;
     }
-    await this.panel.webview.postMessage({ type: 'indexes', ...payload });
+    await this.panel.webview.postMessage({
+      type: 'indexes',
+      translations: vscode.l10n.bundle,
+      ...payload,
+    });
   }
 
   private async sendProgress(binding: IndexManageBinding): Promise<void> {
@@ -689,9 +693,6 @@ export class IndexManagePanel {
     }
     .index-row:first-child { border-top: 0; }
     .index-row.selected { box-shadow: inset 3px 0 var(--vscode-focusBorder); }
-    .available-row { background: transparent; }
-    .available-row .item-title { font-weight: 500; }
-    .available-row.missing { opacity: .72; }
     .item-main { min-width: 0; }
     .item-header { justify-content: flex-start; align-items: center; gap: 8px; }
     .item-title { min-width: 0; font-size: 13px; font-weight: 600; word-break: break-word; }
@@ -824,9 +825,32 @@ export class IndexManagePanel {
     .access-value { margin-top: 4px; font-weight: 600; }
     .access-panel .meta-label:not(:first-child) { margin-top: 14px; }
     .access-note { margin-top: 7px; color: var(--vscode-descriptionForeground); font-size: 11px; line-height: 1.45; }
-    .available-panel { background: transparent; }
-    .available-panel .section-header { padding-inline: 0; }
-    .available-list { overflow: hidden; border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
+    .available-panel .section-header { padding: 0 0 12px; border-bottom: 0; }
+    .available-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+      gap: 14px;
+    }
+    .available-card {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px 16px;
+      border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-descriptionForeground)));
+      border-radius: 6px;
+      background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+    }
+    .available-card.selected { border-color: var(--vscode-focusBorder); }
+    .available-card .item-title { margin: 0; }
+    .available-card .item-meta { margin: 0; align-items: center; }
+    .available-card .path { font-size: 11px; }
+    .available-card .action-row {
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid var(--vscode-panel-border);
+    }
+    .available-card .rename-row { min-width: 0; flex-wrap: wrap; }
     .filter { width: min(280px, 42vw); }
     .empty {
       padding: 22px;
@@ -911,15 +935,15 @@ export class IndexManagePanel {
 
     <section class="panel-section inspector-panel" id="indexInspector" aria-labelledby="inspectorHeading"></section>
 
-    <section class="available-panel" aria-labelledby="availableHeading">
+    <section class="available-panel" aria-labelledby="availableHeading" lang="${vscode.env.language}">
       <header class="section-header">
         <div>
-          <h2 id="availableHeading">Available indexes <span class="count" id="availableCount">0</span></h2>
-          <p class="section-description">Known databases that are not part of the current search. Delete permanently removes their index data.</p>
+          <h2 id="availableHeading">${vscode.l10n.t('Available indexes')} <span class="count" id="availableCount">0</span></h2>
+          <p class="section-description">${vscode.l10n.t('Known databases outside the current search scope.')}</p>
         </div>
         <label>
-          <span class="sr-only">Filter available indexes</span>
-          <input type="text" class="filter" id="filterInput" placeholder="Filter available indexes..." />
+          <span class="sr-only">${vscode.l10n.t('Filter available indexes')}</span>
+          <input type="text" class="filter" id="filterInput" placeholder="${vscode.l10n.t('Filter available indexes')}" />
         </label>
       </header>
       <div class="available-list" id="availableIndexes"></div>
