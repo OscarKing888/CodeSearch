@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import { IndexMeta } from './types';
+import { withLatestIndexAccess } from './indexAccessTime';
 import { registryLockKey } from './IndexRegistry';
 import { canonicalPathKey } from './sharedIndexStorage';
 import { sameWorkspaceRoots } from './workspaceRoots';
@@ -57,9 +58,8 @@ export function collectWorkspaceIndexCandidates(
         }
         existing.exactRoots = existing.exactRoots || exactRoots;
         existing.legacyHashMatch = existing.legacyHashMatch || legacyHashMatch;
-        if (meta.updatedAt > existing.meta.updatedAt) {
-          existing.meta = meta;
-        }
+        existing.meta = meta.updatedAt > existing.meta.updatedAt
+          ? withLatestIndexAccess(meta, existing.meta) : withLatestIndexAccess(existing.meta, meta);
         continue;
       }
 
@@ -152,9 +152,8 @@ export async function loadPeerRegistryIndexes(
         if (!existing.sources.includes(registry.source)) {
           existing.sources.push(registry.source);
         }
-        if (meta.updatedAt > existing.meta.updatedAt) {
-          existing.meta = meta;
-        }
+        existing.meta = meta.updatedAt > existing.meta.updatedAt
+          ? withLatestIndexAccess(meta, existing.meta) : withLatestIndexAccess(existing.meta, meta);
         continue;
       }
       byDbPath.set(dbKey, {

@@ -17,6 +17,7 @@
   "Database: {0}\n\nThe database and its SQLite index data will be permanently deleted.": "数据库：{0}\n\n将永久删除此数据库及其 SQLite 索引数据。",
   "Index data deleted": "索引数据已删除",
   "Disk usage": "占用空间",
+  "Last accessed": "最后访问",
   "Unavailable": "无法获取",
   "Available indexes": "可用索引",
   "Known databases outside the current search scope.": "当前搜索范围之外的索引数据库。",

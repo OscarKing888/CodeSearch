@@ -16,6 +16,8 @@ export interface IndexMeta {
   workspaceHashes: string[];
   createdAt: number;
   updatedAt: number;
+  /** Last successful editor open, in Unix milliseconds. Older registries omit it. */
+  lastAccessedAt?: number;
 }
 
 export interface IndexRegistryData {

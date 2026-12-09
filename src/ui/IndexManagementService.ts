@@ -34,6 +34,7 @@ export interface IndexListItem {
   name: string;
   displayTitle: string;
   dbPath: string;
+  lastAccessedAt?: number;
   rootDirs: string[];
   readOnly: boolean;
   requestedReadOnly: boolean;
@@ -212,6 +213,7 @@ export function getIndexListPayload(
       name: meta.name,
       displayTitle: formatIndexDisplayTitle(meta.rootDirs, meta.name),
       dbPath: meta.dbPath,
+      lastAccessedAt: meta.lastAccessedAt,
       rootDirs: meta.rootDirs,
       readOnly,
       requestedReadOnly: runtimeAccess?.requestedReadOnly ?? meta.readOnly,

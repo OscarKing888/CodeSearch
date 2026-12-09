@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { IndexManager } from '../index/IndexManager';
 import { UnexpectedIndexFileError } from '../index/indexFileDeletion';
 import { samePath } from '../index/sharedIndexStorage';
-import { withIndexDiskUsage } from '../index/indexDiskUsage';
+import { withIndexFileInfo } from '../index/indexDiskUsage';
 import { loadPeerRegistryIndexes, PeerIndexEntry } from '../index/indexDiscovery';
 import {
   attachExternalIndex,
@@ -237,7 +237,7 @@ export class IndexManagePanel {
       binding.workspaceContext,
       externalIndexes
     );
-    const indexes = await withIndexDiskUsage(payload.indexes);
+    const indexes = await withIndexFileInfo(payload.indexes);
     if (!this.panel || !this.isCurrentBinding(binding) || request !== this.listRequest) {
       return;
     }
@@ -932,6 +932,10 @@ export class IndexManagePanel {
     .available-card.selected { border-color: var(--vscode-focusBorder); }
     .available-card .item-title { margin: 0; }
     .available-card .item-meta { margin: 0; align-items: center; }
+    .last-access strong { color: #77dfa7; font-variant-numeric: tabular-nums; }
+    .vscode-light .last-access strong { color: #176c3c; }
+    .vscode-high-contrast .last-access strong,
+    .vscode-high-contrast-light .last-access strong { color: var(--vscode-foreground); }
     .available-card .path { font-size: 11px; }
     .available-card .action-row {
       margin-top: auto;

@@ -2,7 +2,8 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { readIndexDiskUsage } from '../src/index/indexDiskUsage';
+import { readIndexDiskUsage, readIndexFileInfo } from '../src/index/indexDiskUsage';
+import { daysSinceIndexAccess } from '../src/ui/indexAccessDays';
 import { IndexMeta } from '../src/index/types';
 import { formatIndexSize } from '../src/ui/formatIndexSize';
 import { mergeIndexCatalog } from '../src/ui/indexCatalog';
@@ -85,11 +86,25 @@ async function run(): Promise<void> {
   );
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-catalog-size-'));
+  const local = { ...meta('local', availablePath), lastAccessedAt: 100 };
+  const peer = { ...meta('peer', availablePath), lastAccessedAt: 300 };
+  assert.deepStrictEqual(mergeIndexCatalog([local], [], [peer]), [{ ...local, lastAccessedAt: 300 }]);
+  assert.strictEqual(local.lastAccessedAt, 100, 'presenting peer history must not edit the local catalog');
+  const yesterday = new Date(2025, 2, 8, 23, 59).getTime();
+  const today = new Date(2025, 2, 9, 0, 1);
+  assert.strictEqual(daysSinceIndexAccess(yesterday, today), 1);
+  assert.strictEqual(daysSinceIndexAccess(today.getTime(), today), 0);
+  assert.strictEqual(daysSinceIndexAccess(today.getTime() + 86400000, today), 0);
+  assert.strictEqual(daysSinceIndexAccess(new Date(2025, 2, 8).getTime(), new Date(2025, 2, 10)), 2);
+  for (const invalid of [null, 0, NaN, Infinity]) assert.strictEqual(daysSinceIndexAccess(invalid, today), null);
   try {
     const db = path.join(temp, 'index.db');
     assert.strictEqual(await readIndexDiskUsage(db), null);
     fs.writeFileSync(db, '');
     assert.strictEqual(await readIndexDiskUsage(db), 0);
+    fs.utimesSync(db, yesterday / 1000, today.getTime() / 1000);
+    assert.strictEqual((await readIndexFileInfo(db)).lastAccessedAt, yesterday, 'legacy database access, independent of mtime');
+    assert.strictEqual((await readIndexFileInfo(db, today.getTime())).lastAccessedAt, today.getTime());
     fs.writeFileSync(db, Buffer.alloc(1024));
     fs.writeFileSync(`${db}-wal`, Buffer.alloc(128));
     fs.writeFileSync(`${db}-shm`, Buffer.alloc(64));
@@ -97,6 +112,8 @@ async function run(): Promise<void> {
     fs.writeFileSync(`${db}.writer.lock`, 'excluded');
     assert.strictEqual(await readIndexDiskUsage(db), 1248);
     fs.unlinkSync(db);
+    assert.strictEqual((await readIndexFileInfo(db)).lastAccessedAt, null, 'journals cannot date a missing database');
+    assert.strictEqual((await readIndexFileInfo(db, yesterday)).lastAccessedAt, yesterday);
     assert.strictEqual(await readIndexDiskUsage(db), 224, 'orphaned SQLite files still occupy disk space');
     fs.mkdirSync(db);
     assert.strictEqual(await readIndexDiskUsage(db), null, 'an invalid path must not appear as zero');
@@ -116,7 +133,7 @@ async function run(): Promise<void> {
   )) as Record<string, string>);
   assert.deepStrictEqual(Object.keys(bundles[0]).sort(), Object.keys(bundles[1]).sort());
   for (const bundle of bundles) {
-    for (const key of ['Disk usage', 'Unavailable', 'Force delete', 'Force delete “{0}”?']) {
+    for (const key of ['Disk usage', 'Last accessed', 'Unavailable', 'Force delete', 'Force delete “{0}”?']) {
       assert.ok(bundle[key] && bundle[key] !== key, `missing translation for ${key}`);
     }
     for (const [message, translation] of Object.entries(bundle)) {

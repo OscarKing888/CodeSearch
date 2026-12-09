@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { IndexMeta, IndexRegistryData } from '../index/types';
+import { withLatestIndexAccess } from '../index/indexAccessTime';
 
 const EXTENSION_STORAGE_IDS = [
   'oscarking888.ace-code-search',
@@ -319,9 +320,8 @@ function dedupeMetas(metas: IndexMeta[]): IndexMeta[] {
   const byDb = new Map<string, IndexMeta>();
   for (const meta of metas) {
     const key = resolvedPathKey(meta.dbPath);
-    if (!byDb.has(key)) {
-      byDb.set(key, meta);
-    }
+    const existing = byDb.get(key);
+    byDb.set(key, existing ? withLatestIndexAccess(existing, meta) : meta);
   }
   return Array.from(byDb.values());
 }

@@ -211,6 +211,7 @@ async function testHandlersAndBuildState(): Promise<void> {
         id: string;
         dbPath: string;
         diskUsageBytes: number;
+        lastAccessedAt: number;
         partialIndex: boolean;
         buildState: string;
       }>;
@@ -221,6 +222,7 @@ async function testHandlersAndBuildState(): Promise<void> {
     const size = [dbPath, `${dbPath}-wal`, `${dbPath}-shm`, `${dbPath}-journal`]
       .reduce((sum, file) => sum + (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0), 0);
     assert.strictEqual(listPayload.indexes[0].diskUsageBytes, size);
+    assert.ok(Number.isFinite(listPayload.indexes[0].lastAccessedAt) && listPayload.indexes[0].lastAccessedAt > 0);
     assert.strictEqual(listPayload.indexes[0].partialIndex, false);
     assert.strictEqual(listPayload.indexes[0].buildState, 'complete');
     assert.deepStrictEqual(listPayload.warnings, []);

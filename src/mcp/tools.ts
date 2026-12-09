@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { withIndexDiskUsage } from '../index/indexDiskUsage';
+import { withIndexFileInfo } from '../index/indexDiskUsage';
 import { ReadonlyClassHierarchyLoader } from '../hierarchy/ReadonlyClassHierarchyLoader';
 import {
   ClassHierarchyNodeLimit,
@@ -213,7 +213,7 @@ export class McpToolHandlers {
     const workspaceRoots = this.session.getWorkspaceRoots();
     const warnings = this.session.listWarnings();
     return toolJson({
-      indexes: await withIndexDiskUsage(indexes),
+      indexes: await withIndexFileInfo(indexes),
       workspaceRoots,
       warnings,
       note: 'Results come from Ace Code Search SQLite index snapshots, not a live filesystem walk.',

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { isDeepStrictEqual } from 'util';
 import { IndexMeta, IndexRegistryData } from './types';
+import { latestIndexAccessTime, withLatestIndexAccess } from './indexAccessTime';
 import { canonicalPathKey } from './sharedIndexStorage';
 import { acquireIndexWriterLease, IndexWriterLease } from './IndexWriterLease';
 
@@ -204,13 +205,15 @@ export class IndexRegistry {
     })[0];
   }
 
-  upsert(meta: IndexMeta): void {
+  upsert(meta: IndexMeta): IndexMeta {
     const idx = this.data.indexes.findIndex((i) => i.id === meta.id);
     if (idx >= 0) {
-      this.data.indexes[idx] = meta;
-    } else {
-      this.data.indexes.push(meta);
+      const updated = withLatestIndexAccess(meta, this.data.indexes[idx]);
+      this.data.indexes[idx] = updated;
+      return updated;
     }
+    this.data.indexes.push(meta);
+    return meta;
   }
 
   /**
@@ -220,8 +223,7 @@ export class IndexRegistry {
    */
   upsertByDbPath(meta: IndexMeta): IndexMeta {
     if (this.getById(meta.id)) {
-      this.upsert(meta);
-      return meta;
+      return this.upsert(meta);
     }
 
     const pathKey = canonicalPathKey(meta.dbPath);
@@ -229,20 +231,17 @@ export class IndexRegistry {
       (candidate) => canonicalPathKey(candidate.dbPath) === pathKey
     );
     if (pathMatches.length !== 1) {
-      this.upsert(meta);
-      return meta;
+      return this.upsert(meta);
     }
 
     const existing = pathMatches[0];
-    const coalesced: IndexMeta = {
+    return this.upsert({
       ...cloneIndexMeta(meta),
       id: existing.id,
       createdAt: existing.createdAt,
       updatedAt: Math.max(existing.updatedAt, meta.updatedAt),
       workspaceHashes: [...existing.workspaceHashes],
-    };
-    this.upsert(coalesced);
-    return coalesced;
+    });
   }
 
   remove(id: string): boolean {
@@ -440,6 +439,8 @@ function collapseConcurrentPathAdds(
     if (!remoteIds || (remoteIds.size === 1 && remoteIds.has(winnerId))) {
       continue;
     }
+    const winner = merged.find((entry) => entry.id === winnerId);
+    if (!winner) continue;
     for (let index = merged.length - 1; index >= 0; index--) {
       const candidate = merged[index];
       if (
@@ -448,6 +449,9 @@ function collapseConcurrentPathAdds(
           canonicalPathKey(baseById.get(candidate.id)!.dbPath) !== pathKey) &&
         canonicalPathKey(candidate.dbPath) === pathKey
       ) {
+        if (candidate.lastAccessedAt !== undefined) {
+          winner.lastAccessedAt = latestIndexAccessTime(winner.lastAccessedAt, candidate.lastAccessedAt);
+        }
         merged.splice(index, 1);
       }
     }
@@ -577,7 +581,7 @@ function mergeIndexMetaChanges(
   if (!isDeepStrictEqual(current.updatedAt, base.updatedAt)) {
     merged.updatedAt = Math.max(current.updatedAt, latest.updatedAt);
   }
-  return merged;
+  return withLatestIndexAccess(merged, current);
 }
 
 function mergeStringSetDelta(

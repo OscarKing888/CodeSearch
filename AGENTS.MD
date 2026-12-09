@@ -62,6 +62,8 @@ worktree 与唯一 `work/<task>-<短随机id>` 任务分支，按范围验证，
 
 ## Manage Indexes webview UI
 
+- Available cards show days since last access in the viewer's local calendar. Catalogs retain the newest successful editor open across concurrent saves and peer entries. Take the later of that time and the database file's access time, so legacy indexes also work. Filesystems can defer access-time updates. Catalog refresh only reads file metadata. MCP `list_indexes.lastAccessedAt` returns the same timestamp in Unix milliseconds or null. Coverage includes `test/indexCatalog.test.ts`, `test/indexRegistry.test.ts`, `test/indexManager.test.ts` and `test/mcpTools.test.ts`.
+
 - Ordinary Delete carries the database path shown in the confirmation dialog through to the registry lease. A peer move before or after catalog refresh must preserve both files and the new registration. Coverage: `test/indexManager.test.ts`.
 - Peer discovery and Force delete identify catalog locks by their physical directory and acquire them in a consistent order. This handles the two publisher-ID spellings on case-insensitive macOS volumes and directory aliases. Coverage: `test/indexDiscovery.test.ts` and `test/indexManager.test.ts` use directory aliases on the host filesystem.
 - Keep the exclusive SQLite connection open through POSIX unlink to block new reads during deletion. On Windows, close it immediately before removing the database so Windows can enforce other open handles. `test/indexManager.test.ts` checks a late reader and exercises unlink on the running platform.

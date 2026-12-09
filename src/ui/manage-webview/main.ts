@@ -1,4 +1,5 @@
 import { formatIndexSize } from '../formatIndexSize';
+import { daysSinceIndexAccess } from '../indexAccessDays';
 
 declare function acquireVsCodeApi(): {
   postMessage(message: unknown): void;
@@ -19,6 +20,7 @@ interface IndexListItem {
   displayTitle: string;
   dbPath: string;
   diskUsageBytes: number | null;
+  lastAccessedAt: number | null;
   rootDirs: string[];
   readOnly: boolean;
   requestedReadOnly: boolean;
@@ -117,6 +119,8 @@ const workspaceEl = document.getElementById('workspaceSummary')!;
 const primaryEl = document.getElementById('primaryIndex')!;
 const secondaryEl = document.getElementById('secondaryIndexes')!;
 const availableEl = document.getElementById('availableIndexes')!;
+const indexLocale = availableEl.closest('section')?.lang || 'en';
+const relativeDays = new Intl.RelativeTimeFormat(indexLocale, { numeric: 'always' });
 const inspectorEl = document.getElementById('indexInspector')!;
 const secondaryCountEl = document.getElementById('secondaryCount')!;
 const availableCountEl = document.getElementById('availableCount')!;
@@ -177,6 +181,7 @@ window.addEventListener('message', (event) => {
 });
 
 vscode.postMessage({ type: 'ready' });
+scheduleAccessAgeRefresh();
 
 function resetWorkspaceDraftState(): void {
   selectedInspectorId = undefined;
@@ -442,7 +447,7 @@ function renderAvailableCard(item: IndexListItem): string {
       </header>
       <div class="item-badges">${renderBadges(item, 'available')}</div>
       <div><span class="meta-label">${esc(t('Database'))}</span><span class="path">${esc(item.dbPath)}</span></div>
-      <div class="item-meta">${renderStatus(item)}${renderDiskUsage(item)}</div>
+      <div class="item-meta">${renderStatus(item)}${renderDiskUsage(item)}${renderLastAccess(item)}</div>
       <div class="action-row">${renderActions(item)}</div>
     </article>`;
 }
@@ -465,8 +470,36 @@ function renderBadges(item: IndexListItem, usage: IndexUsage): string {
 function renderDiskUsage(item: IndexListItem): string {
   const size = item.diskUsageBytes == null
     ? t('Unavailable')
-    : formatIndexSize(item.diskUsageBytes, availableEl.closest('section')?.lang || 'en');
+    : formatIndexSize(item.diskUsageBytes, indexLocale);
   return `<span class="disk-usage"><span>${esc(t('Disk usage'))}</span> <strong>${esc(size)}</strong></span>`;
+}
+
+function formatAccessAge(days: number): string {
+  return relativeDays.formatToParts(-days, 'day').map((part) =>
+    part.type === 'literal' ? esc(part.value) : `<strong>${esc(part.value)}</strong>`
+  ).join('');
+}
+
+function renderLastAccess(item: IndexListItem): string {
+  const days = daysSinceIndexAccess(item.lastAccessedAt);
+  let value = esc(t('Unavailable'));
+  if (days !== null && item.lastAccessedAt !== null) {
+    const date = new Date(item.lastAccessedAt);
+    value = `<time datetime="${date.toISOString()}" title="${esc(date.toLocaleString(indexLocale))}">${formatAccessAge(days)}</time>`;
+  }
+  return `<span class="last-access">${esc(t('Last accessed'))} ${value}</span>`;
+}
+
+function scheduleAccessAgeRefresh(): void {
+  const now = new Date();
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  setTimeout(() => {
+    for (const entry of availableEl.querySelectorAll<HTMLTimeElement>('.last-access time')) {
+      const days = daysSinceIndexAccess(Date.parse(entry.dateTime));
+      if (days !== null) entry.innerHTML = formatAccessAge(days);
+    }
+    scheduleAccessAgeRefresh();
+  }, midnight.getTime() - now.getTime());
 }
 
 function renderStatus(item: IndexListItem): string {

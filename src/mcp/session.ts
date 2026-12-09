@@ -208,6 +208,7 @@ export class McpIndexSession {
     id: string;
     name: string;
     dbPath: string;
+    lastAccessedAt?: number;
     rootDirs: string[];
     readOnly: boolean;
     directoryMappings: IndexMeta['directoryMappings'];
@@ -222,6 +223,7 @@ export class McpIndexSession {
         id: meta.id,
         name: meta.name,
         dbPath: meta.dbPath,
+        lastAccessedAt: meta.lastAccessedAt,
         rootDirs: meta.rootDirs,
         readOnly: true,
         directoryMappings: meta.directoryMappings,

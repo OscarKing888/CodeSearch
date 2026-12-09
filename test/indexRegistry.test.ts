@@ -48,8 +48,8 @@ async function testConcurrentSamePathAddsConverge(temp: string): Promise<void> {
   const second = new IndexRegistry(storageRoot);
   await Promise.all([first.load(), second.load()]);
 
-  first.upsert(meta('first-generated-id', dbPath, []));
-  second.upsert(meta('second-generated-id', path.join(temp, '.', 'shared-physical-index.db'), []));
+  first.upsert({ ...meta('first-generated-id', dbPath, []), lastAccessedAt: 300 });
+  second.upsert({ ...meta('second-generated-id', path.join(temp, '.', 'shared-physical-index.db'), []), lastAccessedAt: 100 });
   await first.save();
   await second.save();
 
@@ -61,6 +61,7 @@ async function testConcurrentSamePathAddsConverge(temp: string): Promise<void> {
     'the last stale first-open save must replace the concurrent ID for the same physical DB'
   );
   assert.strictEqual(reloaded.getByDbPath(dbPath)?.id, 'second-generated-id');
+  assert.strictEqual(reloaded.getByDbPath(dbPath)?.lastAccessedAt, 300);
 
   assert.strictEqual(first.rename('first-generated-id', 'Renamed by active loser'), true);
   await first.save();

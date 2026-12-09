@@ -86,7 +86,7 @@ npm run mcp -- --all-indexes
 
 | 工具 | 用途 |
 | --- | --- |
-| `list_indexes` | 列出自动发现或显式配置的索引、根目录、token 数与完整状态 |
+| `list_indexes` | 列出索引、根目录、token 数、完整状态、占用空间及最近访问时间 `lastAccessedAt`（Unix 毫秒，未知为 `null`） |
 | `search_code` | 全文搜索，支持索引选择、大小写、短语、模糊、松散匹配及查询过滤器 |
 | `read_indexed_file` | 按行范围读取索引中的文件快照 |
 | `find_header_source` | 使用索引查找 C/C++ 头文件/源文件配对 |

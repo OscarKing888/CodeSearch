@@ -1,4 +1,5 @@
 import { IndexMeta } from '../index/types';
+import { withLatestIndexAccess } from '../index/indexAccessTime';
 import { canonicalPathKey } from '../index/sharedIndexStorage';
 
 /**
@@ -18,18 +19,21 @@ export function mergeIndexCatalog(
   activeIndexes: readonly IndexMeta[],
   externalIndexes: readonly IndexMeta[] = []
 ): IndexMeta[] {
-  const merged: IndexMeta[] = [];
+  const byPath = new Map<string, IndexMeta>();
   const seenIds = new Set<string>();
-  const seenPaths = new Set<string>();
 
   const append = (meta: IndexMeta): void => {
     const pathKey = canonicalPathKey(meta.dbPath);
-    if (seenIds.has(meta.id) || seenPaths.has(pathKey)) {
+    const existing = byPath.get(pathKey);
+    if (existing) {
+      byPath.set(pathKey, withLatestIndexAccess(existing, meta));
+      return;
+    }
+    if (seenIds.has(meta.id)) {
       return;
     }
     seenIds.add(meta.id);
-    seenPaths.add(pathKey);
-    merged.push(meta);
+    byPath.set(pathKey, meta);
   };
 
   for (const meta of activeIndexes) {
@@ -41,5 +45,5 @@ export function mergeIndexCatalog(
   for (const meta of externalIndexes) {
     append(meta);
   }
-  return merged;
+  return Array.from(byPath.values());
 }

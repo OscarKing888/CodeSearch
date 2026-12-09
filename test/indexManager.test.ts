@@ -29,6 +29,7 @@ async function run(): Promise<void> {
 
   try {
     const first = await manager.createPrimary(aPath, [sourceRoot], 'A');
+    assert.ok(manager.getRegistry().getByDbPath(aPath)?.lastAccessedAt);
     assert.strictEqual(path.resolve(first.getDbPath()), path.resolve(aPath));
 
     const invalidPath = path.join(temp, 'indexes', 'not-an-index.db');
@@ -37,6 +38,7 @@ async function run(): Promise<void> {
     await assert.rejects(() => manager.openPrimary(invalidPath, [sourceRoot], 'Invalid'));
     assert.deepStrictEqual(fs.readFileSync(invalidPath), invalidContents);
     assert.strictEqual(manager.getPrimary(), first);
+    assert.strictEqual(manager.getRegistry().getByDbPath(invalidPath), undefined);
     assert.strictEqual(fs.existsSync(`${invalidPath}.writer.lock`), false);
 
     const registry = manager.getRegistry();
@@ -123,6 +125,11 @@ async function run(): Promise<void> {
     await deferredSecondary.startIndexing();
     assert.strictEqual(deferredSecondary.getProgress().status, 'upToDate');
     await manager.detachSecondary(deferredSecondary.id);
+    const openedAt = registry.getByDbPath(deferredSecondaryPath)?.lastAccessedAt;
+    assert.ok(openedAt);
+    registry.rename(deferredSecondary.id, 'Renamed while available');
+    await registry.save();
+    assert.strictEqual(registry.getByDbPath(deferredSecondaryPath)?.lastAccessedAt, openedAt);
 
     const legacySecondaryPath = path.join(temp, 'indexes', 'legacy-secondary.db');
     const legacySecondary = await manager.attachSecondary(legacySecondaryPath, {

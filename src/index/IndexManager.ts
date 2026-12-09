@@ -631,6 +631,7 @@ export class IndexManager extends EventEmitter {
       }
     }
 
+    meta.lastAccessedAt = now;
     const currentIsSamePath =
       this.primary &&
       canonicalPathKey(this.primary.getDbPath()) === canonicalPathKey(normalized);
@@ -847,6 +848,7 @@ export class IndexManager extends EventEmitter {
       }
     }
 
+    meta.lastAccessedAt = Date.now();
     const registrySnapshot = this.registry.snapshot();
     this.registry.upsertByDbPath(meta);
     try {
