@@ -32,6 +32,12 @@ All notable changes to the Ace Code Search extension are documented in this file
 - Streaming search shows loaded vs. discovered hit counts; `codeSearch.profileSearch` off by default
 - Fail-closed migration for managed legacy Skill/rule/config; MCP feature-parity maintenance rule
 
+## [0.9.8] - 2026-12-09
+
+### Changed
+- Show available indexes in localized cards and report SQLite disk usage in Manage Indexes and MCP.
+- Add confirmed force deletion for local and cross-IDE indexes. Preserve moved databases and protect active SQLite readers during deletion.
+
 ## [0.9.7] - 2026-10-02
 
 ### Changed
