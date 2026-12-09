@@ -3,7 +3,7 @@ import { IndexManager } from '../index/IndexManager';
 import { UnexpectedIndexFileError } from '../index/indexFileDeletion';
 import { samePath } from '../index/sharedIndexStorage';
 import { withIndexFileInfo } from '../index/indexDiskUsage';
-import { openIndexSourceFolder } from './openIndexSourceFolder';
+import { openDirectoryInFileManager, openIndexSourceFolder } from './openIndexSourceFolder';
 import { loadPeerRegistryIndexes, PeerIndexEntry } from '../index/indexDiscovery';
 import {
   attachExternalIndex,
@@ -429,7 +429,7 @@ export class IndexManagePanel {
     },
     binding: IndexManageBinding
   ): Promise<void> {
-    const exclusive = msg.type !== 'ready' && msg.type !== 'refresh';
+    const exclusive = msg.type !== 'ready' && msg.type !== 'refresh' && msg.type !== 'openSourceFolder';
     if (exclusive && this.activeOperationGeneration === binding.generation) {
       await this.toast(
         binding,
@@ -462,8 +462,10 @@ export class IndexManagePanel {
           break;
         }
         const rootDirs = findServiceById(manager, id)?.getRootDirs() ?? meta.rootDirs;
-        const opened = await openIndexSourceFolder({ rootDirs, directoryMappings: meta.directoryMappings }, root,
-          async (directory) => this.isCurrentBinding(binding) && await vscode.env.openExternal(vscode.Uri.file(directory)));
+        const opened = await openIndexSourceFolder(
+          { rootDirs, directoryMappings: meta.directoryMappings }, root,
+          async (directory) => this.isCurrentBinding(binding) && await openDirectoryInFileManager(directory)
+        );
         if (!opened) {
           await this.toast(binding, vscode.l10n.t('Could not open source folder “{0}”. Check the folder and its directory mapping.', root), true);
         }

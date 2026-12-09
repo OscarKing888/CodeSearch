@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { readIndexDiskUsage, readIndexFileInfo } from '../src/index/indexDiskUsage';
 import { daysSinceIndexAccess } from '../src/ui/indexAccessDays';
-import { openIndexSourceFolder } from '../src/ui/openIndexSourceFolder';
+import { fileManagerCommand, openIndexSourceFolder } from '../src/ui/openIndexSourceFolder';
 import { IndexMeta } from '../src/index/types';
 import { formatIndexSize } from '../src/ui/formatIndexSize';
 import { mergeIndexCatalog } from '../src/ui/indexCatalog';
@@ -100,6 +100,11 @@ async function run(): Promise<void> {
   for (const invalid of [null, 0, NaN, Infinity]) assert.strictEqual(daysSinceIndexAccess(invalid, today), null);
   try {
     const source = path.join(temp, '源码 #50% & $1');
+    const [explorer, args] = fileManagerCommand('C:/源码 #50% & $1', 'win32');
+    assert.strictEqual(path.win32.basename(explorer).toLowerCase(), 'explorer.exe');
+    assert.deepStrictEqual(args, ['C:\\源码 #50% & $1']);
+    assert.deepStrictEqual(fileManagerCommand(source, 'darwin'), ['/usr/bin/open', ['-b', 'com.apple.finder', source]]);
+    assert.deepStrictEqual(fileManagerCommand(source, 'linux'), ['xdg-open', [source]]);
     fs.mkdirSync(source);
     const localIndex = { rootDirs: [source, temp], directoryMappings: [] };
     const opened: string[] = [];
