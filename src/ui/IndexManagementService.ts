@@ -609,7 +609,8 @@ export async function detachIndex(manager: IndexManager, id: string): Promise<st
 export async function deleteIndex(
   manager: IndexManager,
   id: string,
-  deleteFiles: boolean
+  deleteFiles: boolean,
+  confirmedDbPath: string
 ): Promise<string | null> {
   if (manager.getPrimary()?.id === id) {
     return 'Cannot delete the active primary index';
@@ -617,9 +618,13 @@ export async function deleteIndex(
   if (deleteFiles && manager.getAttachedIndex(id)) {
     return 'Close the Secondary index before deleting its data';
   }
-  const ok = await manager.deleteIndex(id, deleteFiles);
+  const ok = await manager.deleteIndex(id, deleteFiles, confirmedDbPath);
   if (ok) {
     return null;
+  }
+  const current = manager.getRegistry().getById(id);
+  if (deleteFiles && (!current || !samePath(current.dbPath, confirmedDbPath))) {
+    return vscode.l10n.t('This index has changed. Refresh the list and try again.');
   }
   return deleteFiles
     ? 'Index data could not be deleted because the database is active, referenced elsewhere, or locked by another IDE'
@@ -842,18 +847,17 @@ export async function confirmAndDelete(
   name: string
 ): Promise<string | null> {
   const dbPath = manager.getRegistry().getById(id)?.dbPath;
+  if (!dbPath) return 'Index not found';
   const confirm = await vscode.window.showWarningMessage(
     `Permanently delete index "${name}"?`,
     {
       modal: true,
-      detail: dbPath
-        ? `Database: ${dbPath}\n\nThe database and its SQLite index data will be deleted. This cannot be undone.`
-        : 'The database and its SQLite index data will be deleted. This cannot be undone.',
+      detail: `Database: ${dbPath}\n\nThe database and its SQLite index data will be deleted. This cannot be undone.`,
     },
     'Delete'
   );
   if (confirm === 'Delete') {
-    return deleteIndex(manager, id, true);
+    return deleteIndex(manager, id, true, dbPath);
   }
   return null;
 }

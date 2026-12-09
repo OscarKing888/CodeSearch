@@ -898,17 +898,24 @@ export class IndexManager extends EventEmitter {
     return this.secondaries.get(indexId)?.meta.name ?? indexId;
   }
 
-  async deleteIndex(id: string, deleteFiles = false): Promise<boolean> {
-    return this.runTopologyMutation(() => this.deleteIndexUnlocked(id, deleteFiles));
+  async deleteIndex(
+    id: string,
+    deleteFiles = false,
+    confirmedDbPath = this.registry.getById(id)?.dbPath
+  ): Promise<boolean> {
+    return this.runTopologyMutation(() => this.deleteIndexUnlocked(id, deleteFiles, confirmedDbPath));
   }
 
-  private async deleteIndexUnlocked(id: string, deleteFiles = false): Promise<boolean> {
+  private async deleteIndexUnlocked(id: string, deleteFiles: boolean, confirmedDbPath?: string): Promise<boolean> {
     this.assertActive();
     if (this.primary?.id === id) {
       return false; // cannot delete primary while active
     }
 
     const meta = this.registry.getById(id);
+    if (deleteFiles && (!meta || !confirmedDbPath || !samePath(meta.dbPath, confirmedDbPath))) {
+      return false;
+    }
     if (
       deleteFiles &&
       meta &&
@@ -931,48 +938,45 @@ export class IndexManager extends EventEmitter {
       await this.detachSecondaryUnlocked(id);
     }
 
-    let administrativeLease: IndexWriterLease | undefined;
-    if (deleteFiles && meta) {
-      const result = await acquireDeletionLease(meta.dbPath, `${this.writerLabel} (delete index)`);
-      if (!result.acquired) return false;
-      administrativeLease = result.lease;
-      if (administrativeLease && this.disposed) {
-        await administrativeLease.release().catch(() => undefined);
+    if (deleteFiles && confirmedDbPath) {
+      const access = await acquireDeletionLease(confirmedDbPath, `${this.writerLabel} (delete index)`);
+      if (!access.acquired) return false;
+      try {
         this.assertActive();
+        const deleted = await this.registry.saveWithExclusiveHooks(async (draft) => {
+          this.assertActive();
+          const index = draft.findIndex(row => row.id === id && samePath(row.dbPath, confirmedDbPath));
+          if (index === -1) return false;
+          if (draft.some(row => row.id !== id && samePath(row.dbPath, confirmedDbPath))) {
+            // A peer added an alias after the initial check. Keep its database.
+            draft.splice(index, 1);
+            return false;
+          }
+          try {
+            await deleteIndexData(confirmedDbPath, access.lease, () => this.assertActive());
+          } catch {
+            return false; // Keep the original registry entry for a retry.
+          }
+          draft.splice(index, 1);
+          return true;
+        });
+        this.assertActive();
+        return deleted;
+      } finally {
+        await access.lease?.release().catch(() => undefined);
       }
     }
 
+    const registrySnapshot = this.registry.snapshot();
+    if (!this.registry.remove(id)) return false;
     try {
-      let physicalDeleteSucceeded = !deleteFiles;
-      const registrySnapshot = this.registry.snapshot();
-      const removed = this.registry.remove(id);
-      if (removed) {
-        try {
-          if (deleteFiles && meta) {
-            physicalDeleteSucceeded = await this.registry.saveWithExclusiveHooks(async (merged) => {
-              if (merged.some(item => samePath(item.dbPath, meta.dbPath))) return false;
-              this.assertActive();
-              try {
-                await deleteIndexData(meta.dbPath, administrativeLease, () => this.assertActive());
-              } catch {
-                merged.push(meta); // Keep a visible target for a retry or force deletion.
-                return false;
-              }
-              return true;
-            });
-          } else {
-            await this.registry.save();
-          }
-        } catch (error) {
-          this.registry.restore(registrySnapshot);
-          throw error;
-        }
-        this.assertActive();
-      }
-      return removed && physicalDeleteSucceeded;
-    } finally {
-      await administrativeLease?.release().catch(() => undefined);
+      await this.registry.save();
+    } catch (error) {
+      this.registry.restore(registrySnapshot);
+      throw error;
     }
+    this.assertActive();
+    return true;
   }
 
   async forceDeleteIndex(

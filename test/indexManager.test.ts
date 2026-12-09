@@ -441,6 +441,20 @@ async function runDestructiveSafetyTests(): Promise<void> {
     assert.strictEqual(fs.existsSync(`${sourcePath}.writer.lock`), false);
     assert.strictEqual(fs.existsSync(`${movedPath}.writer.lock`), false);
 
+    const peerPath = path.join(temp, 'peer-moved.db');
+    fs.copyFileSync(movedPath, peerPath);
+    await peerRegistry.load();
+    assert.ok(peerRegistry.move('move-source', peerPath));
+    await peerRegistry.save();
+    assert.strictEqual(await manager.deleteIndex('move-source', true, movedPath), false,
+      'a move on disk after confirmation must be detected under the registry lease');
+    await registry.refreshFromDisk();
+    assert.strictEqual(await manager.deleteIndex('move-source', true, movedPath), false,
+      'a refresh while the dialog was open must not redirect deletion to the new path');
+    assert.strictEqual(fs.readFileSync(movedPath, 'utf8'), 'source bytes');
+    assert.strictEqual(fs.readFileSync(peerPath, 'utf8'), 'source bytes');
+    assert.strictEqual(registry.getById('move-source')?.dbPath, peerPath);
+
     const rollbackSource = path.join(temp, 'rollback-source.db');
     const rollbackDestination = path.join(temp, 'rollback-destination.db');
     fs.writeFileSync(rollbackSource, 'rollback source bytes', 'utf8');

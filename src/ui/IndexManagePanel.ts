@@ -556,21 +556,22 @@ export class IndexManagePanel {
           }
           const meta = manager.getRegistry().getById(msg.id);
           if (meta) {
+            const dbPath = meta.dbPath;
             const action = vscode.l10n.t('Delete');
             const confirm = await vscode.window.showWarningMessage(
               vscode.l10n.t('Permanently delete index “{0}”?', meta.name),
               {
                 modal: true,
-                detail: vscode.l10n.t('Database: {0}\n\nThe database and its SQLite index data will be permanently deleted.', meta.dbPath),
+                detail: vscode.l10n.t('Database: {0}\n\nThe database and its SQLite index data will be permanently deleted.', dbPath),
               },
               action
             );
             if (confirm === action && this.isCurrentBinding(binding)) {
               await this.afterMutation(
                 binding,
-                await deleteIndex(manager, msg.id, true),
+                await deleteIndex(manager, msg.id, true, dbPath),
                 vscode.l10n.t('Index data deleted'),
-                { dbPath: meta.dbPath, deleted: true }
+                { dbPath, deleted: true }
               );
             }
           }
