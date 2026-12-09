@@ -619,7 +619,7 @@ export function mapFilePath(filePath: string, mappings: Array<{ from: string; to
     const prefixLower = fromNorm.toLowerCase();
     if (
       normalizedLower !== prefixLower &&
-      !normalizedLower.startsWith(`${prefixLower}/`)
+      !normalizedLower.startsWith(prefixLower.endsWith('/') ? prefixLower : `${prefixLower}/`)
     ) {
       continue;
     }

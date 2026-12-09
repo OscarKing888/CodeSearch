@@ -62,6 +62,7 @@ worktree 与唯一 `work/<task>-<短随机id>` 任务分支，按范围验证，
 
 ## Manage Indexes webview UI
 
+- Each source root on an index card or in its settings opens individually in the desktop file manager. The panel resolves the displayed ID, database path and registered root, applies directory mappings, checks for a local directory, then opens a file URI via `vscode.env.openExternal`. Remote extension hosts report a local-file-manager limitation. Opening folders is editor-only. Test mapped and missing folders with `test/indexCatalog.test.ts`. Finder and Linux desktop integration require those hosts.
 - Available cards show days since last access in the viewer's local calendar. Catalogs retain the newest successful editor open across concurrent saves and peer entries. Take the later of that time and the database file's access time, so legacy indexes also work. Filesystems can defer access-time updates. Catalog refresh only reads file metadata. MCP `list_indexes.lastAccessedAt` returns the same timestamp in Unix milliseconds or null. Coverage includes `test/indexCatalog.test.ts`, `test/indexRegistry.test.ts`, `test/indexManager.test.ts` and `test/mcpTools.test.ts`.
 
 - Ordinary Delete carries the database path shown in the confirmation dialog through to the registry lease. A peer move before or after catalog refresh must preserve both files and the new registration. Coverage: `test/indexManager.test.ts`.

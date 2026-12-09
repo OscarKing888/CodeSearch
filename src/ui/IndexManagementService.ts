@@ -290,12 +290,12 @@ export function getIndexListPayload(
   };
 }
 
-function findServiceById(manager: IndexManager, id: string): IndexService | undefined {
+export function findServiceById(manager: IndexManager, id: string): IndexService | undefined {
   const primary = manager.getPrimary();
   if (primary?.id === id) {
     return primary;
   }
-  return manager.getAttachedIndexes().find((a) => a.meta.id === id)?.service;
+  return manager.getAttachedIndex(id)?.service;
 }
 
 async function discoverCandidates(

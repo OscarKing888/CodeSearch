@@ -132,6 +132,15 @@ const refreshAllButton = document.getElementById('btnRefreshAll') as HTMLButtonE
 const attachButton = document.getElementById('btnAttach') as HTMLButtonElement;
 const createButton = document.getElementById('btnCreate') as HTMLButtonElement;
 
+listEl.addEventListener('click', (event) => {
+  if (!(event.target instanceof Element)) return;
+  const button = event.target.closest<HTMLButtonElement>('button.open-source-root');
+  if (button && !button.disabled) {
+    const { id, dbPath, root } = button.dataset;
+    vscode.postMessage({ type: 'openSourceFolder', id, dbPath, root });
+  }
+});
+
 createButton.addEventListener('click', () => {
   vscode.postMessage({ type: 'createIndex' });
 });
@@ -416,6 +425,7 @@ function renderPrimaryCard(item: IndexListItem): string {
         ${renderDiskUsage(item)}
         <span><span class="meta-label">Database</span><span class="path">${esc(item.dbPath)}</span></span>
       </div>
+      ${renderCardSourceRoots(item)}
       <div class="action-row">${renderActions(item)}</div>
     </article>`;
 }
@@ -431,6 +441,7 @@ function renderSecondaryRow(item: IndexListItem): string {
           <div class="item-badges">${renderBadges(item, 'secondary')}</div>
         </div>
         <div class="item-subtitle">${esc(item.name)} · ${esc(item.dbPath)}</div>
+        ${renderCardSourceRoots(item)}
         <div class="item-meta">${renderStatus(item)}${renderDiskUsage(item)}</div>
       </div>
       <div class="action-row">${renderActions(item)}</div>
@@ -447,9 +458,28 @@ function renderAvailableCard(item: IndexListItem): string {
       </header>
       <div class="item-badges">${renderBadges(item, 'available')}</div>
       <div><span class="meta-label">${esc(t('Database'))}</span><span class="path">${esc(item.dbPath)}</span></div>
+      ${renderCardSourceRoots(item)}
       <div class="item-meta">${renderStatus(item)}${renderDiskUsage(item)}${renderLastAccess(item)}</div>
       <div class="action-row">${renderActions(item)}</div>
     </article>`;
+}
+
+function renderSourceRootRows(item: IndexListItem): string {
+  return item.rootDirs.map((root) => {
+    const hint = esc(t('Open {0} in the file manager').replace('{0}', () => root));
+    return `<div class="source-root" role="listitem">
+      <span class="path">${esc(root)}</span>
+      <button type="button" class="btn btn-quiet open-source-root" data-id="${esc(item.id)}"
+        data-db-path="${esc(item.dbPath)}" data-root="${esc(root)}" title="${hint}" aria-label="${hint}">${esc(t('Open folder'))}</button>
+    </div>`;
+  }).join('');
+}
+
+function renderCardSourceRoots(item: IndexListItem): string {
+  if (!item.rootDirs.length) return '';
+  const label = esc(t('Source folders'));
+  return `<div><span class="meta-label">${label}</span>
+    <div class="source-roots" role="list" aria-label="${label}">${renderSourceRootRows(item)}</div></div>`;
 }
 
 function renderBadges(item: IndexListItem, usage: IndexUsage): string {
@@ -550,8 +580,8 @@ function renderInspector(): void {
   }
   inspectorEl.hidden = false;
   const roots = item.rootDirs.length
-    ? item.rootDirs.map((root) => `<div role="listitem">${esc(root)}</div>`).join('')
-    : '<div role="listitem">No source roots are stored for this index.</div>';
+    ? renderSourceRootRows(item)
+    : `<div role="listitem">${esc(t('No source roots are stored for this index.'))}</div>`;
   const unrealChips = indexingRules.unrealCoreDirs.length
     ? indexingRules.unrealCoreDirs.map((dir) => `<span class="chip ue">${esc(dir)}</span>`).join('')
     : '<span class="setting-help">No Unreal Engine defaults reported.</span>';
@@ -596,8 +626,8 @@ function renderInspector(): void {
         <p class="setting-help">These rules are used whenever this IDE updates the index. Source roots are shown read-only; create or reopen an index to change them.</p>
 
         <div class="setting-block">
-          <div class="setting-title">Root directories</div>
-          <div class="root-list" role="list" aria-label="Root directories">${roots}</div>
+          <div class="setting-title">${esc(t('Source folders'))}</div>
+          <div class="root-list source-roots" role="list" aria-label="${esc(t('Source folders'))}">${roots}</div>
         </div>
 
         <div class="setting-block">

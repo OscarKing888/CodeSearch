@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { readIndexDiskUsage, readIndexFileInfo } from '../src/index/indexDiskUsage';
 import { daysSinceIndexAccess } from '../src/ui/indexAccessDays';
+import { openIndexSourceFolder } from '../src/ui/openIndexSourceFolder';
 import { IndexMeta } from '../src/index/types';
 import { formatIndexSize } from '../src/ui/formatIndexSize';
 import { mergeIndexCatalog } from '../src/ui/indexCatalog';
@@ -98,9 +99,30 @@ async function run(): Promise<void> {
   assert.strictEqual(daysSinceIndexAccess(new Date(2025, 2, 8).getTime(), new Date(2025, 2, 10)), 2);
   for (const invalid of [null, 0, NaN, Infinity]) assert.strictEqual(daysSinceIndexAccess(invalid, today), null);
   try {
+    const source = path.join(temp, '源码 #50% & $1');
+    fs.mkdirSync(source);
+    const localIndex = { rootDirs: [source, temp], directoryMappings: [] };
+    const opened: string[] = [];
+    const open = async (dir: string) => { opened.push(dir); return true; };
+    assert.strictEqual(await openIndexSourceFolder(localIndex, source, open), true);
+    assert.strictEqual(await openIndexSourceFolder(localIndex, temp, open), true);
+    const mapped = { rootDirs: ['Z:/源码'], directoryMappings: [{ from: 'Z:/', to: temp }] };
+    fs.mkdirSync(path.join(temp, '源码'));
+    assert.strictEqual(await openIndexSourceFolder(mapped, mapped.rootDirs[0], open), true);
+    const posixMapped = { rootDirs: ['/mnt/source'], directoryMappings: [{ from: '/mnt/source', to: source }] };
+    assert.strictEqual(await openIndexSourceFolder(posixMapped, '/mnt/source', open), true);
+    assert.deepStrictEqual(opened, [source, temp, path.join(temp, '源码'), source]);
+    assert.strictEqual(await openIndexSourceFolder(localIndex, path.dirname(temp), open), false);
+    assert.strictEqual(await openIndexSourceFolder(localIndex, source, async () => false), false);
+    assert.strictEqual(await openIndexSourceFolder(localIndex, source, async () => { throw Error('OS error'); }), false);
+    for (const invalid of ['.', 'https://example.invalid', path.join(temp, 'missing')]) {
+      assert.strictEqual(await openIndexSourceFolder({ ...localIndex, rootDirs: [invalid] }, invalid, open), false);
+    }
     const db = path.join(temp, 'index.db');
     assert.strictEqual(await readIndexDiskUsage(db), null);
     fs.writeFileSync(db, '');
+    assert.strictEqual(await openIndexSourceFolder({ ...localIndex, rootDirs: [db] }, db, open), false);
+    assert.strictEqual(opened.length, 4, 'only existing, registered source directories reach the OS opener');
     assert.strictEqual(await readIndexDiskUsage(db), 0);
     fs.utimesSync(db, yesterday / 1000, today.getTime() / 1000);
     assert.strictEqual((await readIndexFileInfo(db)).lastAccessedAt, yesterday, 'legacy database access, independent of mtime');
@@ -133,7 +155,7 @@ async function run(): Promise<void> {
   )) as Record<string, string>);
   assert.deepStrictEqual(Object.keys(bundles[0]).sort(), Object.keys(bundles[1]).sort());
   for (const bundle of bundles) {
-    for (const key of ['Disk usage', 'Last accessed', 'Unavailable', 'Force delete', 'Force delete “{0}”?']) {
+    for (const key of ['Disk usage', 'Last accessed', 'Source folders', 'Open folder', 'Open {0} in the file manager', 'Unavailable', 'Force delete', 'Force delete “{0}”?']) {
       assert.ok(bundle[key] && bundle[key] !== key, `missing translation for ${key}`);
     }
     for (const [message, translation] of Object.entries(bundle)) {

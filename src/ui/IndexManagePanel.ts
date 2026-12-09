@@ -3,6 +3,7 @@ import { IndexManager } from '../index/IndexManager';
 import { UnexpectedIndexFileError } from '../index/indexFileDeletion';
 import { samePath } from '../index/sharedIndexStorage';
 import { withIndexFileInfo } from '../index/indexDiskUsage';
+import { openIndexSourceFolder } from './openIndexSourceFolder';
 import { loadPeerRegistryIndexes, PeerIndexEntry } from '../index/indexDiscovery';
 import {
   attachExternalIndex,
@@ -11,6 +12,7 @@ import {
   createStandaloneIndex,
   deleteIndex,
   detachIndex,
+  findServiceById,
   formatCandidateSource,
   getIndexListPayload,
   IndexManagementWorkspaceContext,
@@ -417,6 +419,7 @@ export class IndexManagePanel {
       type: string;
       id?: string;
       dbPath?: string;
+      root?: string;
       name?: string;
       text?: string;
       dirsText?: string;
@@ -446,6 +449,26 @@ export class IndexManagePanel {
       case 'refresh':
         await this.sendIndexes(binding);
         break;
+      case 'openSourceFolder': {
+        const { id, dbPath, root } = msg;
+        if (typeof id !== 'string' || typeof root !== 'string' || typeof dbPath !== 'string') break;
+        const meta = manager.getIndexMeta(id) ?? this.externalIndexes.find((entry) => entry.meta.id === id)?.meta;
+        if (!meta || !samePath(meta.dbPath, dbPath)) {
+          await this.toast(binding, vscode.l10n.t('This index has changed. Refresh the list and try again.'), true);
+          break;
+        }
+        if (vscode.env.remoteName && this.context.extension.extensionKind === vscode.ExtensionKind.Workspace) {
+          await this.toast(binding, vscode.l10n.t('This source folder is on a remote host. A local file manager cannot open it.'), true);
+          break;
+        }
+        const rootDirs = findServiceById(manager, id)?.getRootDirs() ?? meta.rootDirs;
+        const opened = await openIndexSourceFolder({ rootDirs, directoryMappings: meta.directoryMappings }, root,
+          async (directory) => this.isCurrentBinding(binding) && await vscode.env.openExternal(vscode.Uri.file(directory)));
+        if (!opened) {
+          await this.toast(binding, vscode.l10n.t('Could not open source folder “{0}”. Check the folder and its directory mapping.', root), true);
+        }
+        break;
+      }
       case 'rename':
         if (msg.id && msg.name !== undefined) {
           if (this.isExternalOnlyId(binding, msg.id)) {
@@ -883,6 +906,10 @@ export class IndexManagePanel {
     }
     .root-list { max-height: 120px; overflow: auto; }
     .root-list > div + div { margin-top: 3px; }
+    .source-roots { display: grid; gap: 4px; min-width: 0; }
+    .source-root { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+    .source-root .path { overflow-wrap: anywhere; }
+    .open-source-root { font-family: var(--vscode-font-family); }
     .rules-grid, .additional-grid, .workspace-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
