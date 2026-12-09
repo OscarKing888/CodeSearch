@@ -501,6 +501,10 @@ function renderActions(item: IndexListItem): string {
   if (item.usage === 'available' && !item.external) {
     actions.push(`<button type="button" class="btn btn-danger delete-btn" data-id="${esc(item.id)}" title="${esc(t('Permanently delete the database and its index data'))}">${esc(t('Delete'))}</button>`);
   }
+  if (item.usage !== 'primary') {
+    const hint = t('Close matching references and permanently delete the index files');
+    actions.push(`<button type="button" class="btn btn-danger force-delete-btn" data-id="${esc(item.id)}" title="${esc(hint)}">${esc(t('Force delete'))}</button>`);
+  }
   return actions.join('');
 }
 
@@ -711,6 +715,8 @@ function bindCardEvents(items: IndexListItem[]): void {
     select('.attach-btn')?.addEventListener('click', () => vscode.postMessage({ type: 'attach', id }));
     select('.detach-btn')?.addEventListener('click', () => vscode.postMessage({ type: 'detach', id }));
     select('.delete-btn')?.addEventListener('click', () => vscode.postMessage({ type: 'delete', id }));
+    select('.force-delete-btn')?.addEventListener('click', () =>
+      vscode.postMessage({ type: 'forceDelete', id, dbPath: item.dbPath }));
 
     const mappings = select('.mappings') as HTMLTextAreaElement | null;
     mappings?.addEventListener('input', () => {

@@ -306,7 +306,8 @@ See VS Code Settings → **Ace Code Search** for exclude globs, context lines, p
 - **Secondary**：**Open Secondary...** 打开自动发现或手动库；默认只读，已知源目录时可用自动单写者；已打开 Secondary 参与每次搜索
 - **安全只读**：只读索引不扫描、不 watcher、不迁移 schema、不写库；无效库切换前报错，原 Primary 保持可用
 - **属性层级**：Primary 为主、Secondary 从属；`Index content` 与 `This workspace` 分开；Unreal 默认排除只读展示，Additional exclusions 单独编辑
-- **删除 Available 索引**：**Delete** 显示完整路径并二次确认，永久删除 DB 及 WAL/SHM；使用中或被锁定的索引拒绝删除
+- **可用索引**采用独立卡片显示名称、数据库路径和占用空间。容量按 KB、MB 或 GB 展示，包括数据库、WAL、SHM 和回滚日志。
+- **删除**适用于已关闭的本地索引。**强制删除**也支持仅登记在另一个 IDE 的索引。确认框显示数据库路径和登记它的 IDE。确认后，当前窗口会关闭引用该库的辅助索引，清除数据库及日志文件、各已知 IDE 中指向同一路径的登记和当前工作区绑定。其他进程正在占用时，关闭占用后可重试。
 - **兼容旧索引**：原 `globalStorage` 索引不自动搬移，以 Legacy 继续打开；`code-search.autocreate` 仍优先
 
 共享数据库位置：
@@ -321,7 +322,7 @@ See VS Code Settings → **Ace Code Search** for exclude globs, context lines, p
 
 Startup precedence is: `code-search.autocreate` → a valid `workspaceIndexBindingV2.<workspace-hash>` Primary → matching legacy/current registry entry → the pre-shared default `{globalStorage}/code-search/<workspace-hash>/index.db` → deterministic shared path → create/choose prompt. Probing the old deterministic path preserves existing indexes even if an older `registry.json` was lost or reset. A missing, corrupt, or incompatible saved/legacy database is logged and skipped so the next distinct candidate can still open; the same failed physical path is not retried through duplicate registry metadata. If no replacement is selected, the unresolved saved Primary binding is preserved for a later retry instead of being erased. `code-search.autocreate` remains authoritative and intentionally fails startup when its configured index cannot open.
 
-Bindings are separated by workspace hash inside editor `workspaceState` and store paths rather than registry IDs, because VS Code and Cursor maintain separate registries. The old `secondaryIndexIds` value is still written for downgrade compatibility, but it is imported only once into V2 state; afterward a keyed binding (including an empty Secondary list) is authoritative so changing workspace roots cannot inherit another root set's Secondary indexes. A keyed Secondary that is temporarily missing, invalid, or unavailable remains in the binding across routine saves and shutdown, so a later startup can retry it; only an explicit **Close** or Available **Delete** removes that path. Writable Secondary restore opens, registers, and persists the service first, then scans in the background, so a large Secondary cannot block the management/search UI during extension activation. Interactive **Open Secondary** uses the same non-blocking behavior; explicit standalone index creation retains its progress-wait flow.
+Bindings are separated by workspace hash inside editor `workspaceState` and store paths rather than registry IDs, because VS Code and Cursor maintain separate registries. The old `secondaryIndexIds` value is still written for downgrade compatibility, but it is imported only once into V2 state; afterward a keyed binding (including an empty Secondary list) is authoritative so changing workspace roots cannot inherit another root set's Secondary indexes. A keyed Secondary that is temporarily missing, invalid, or unavailable remains in the binding across routine saves and shutdown, so a later startup can retry it; explicit **Close**, **Delete** and **Force delete** actions remove that path. Writable Secondary restore opens, registers, and persists the service first, then scans in the background, so a large Secondary cannot block the management/search UI during extension activation. Interactive **Open Secondary** uses the same non-blocking behavior; explicit standalone index creation retains its progress-wait flow.
 
 Default shared paths:
 
@@ -637,7 +638,7 @@ CREATE TABLE tokens (
 
 **2. 索引性能**: 批量事务（每 100 文件 commit 一次）；`IndexService` 在搜索/用户输入时暂停扫描（`pauseIndexing()`）。
 
-**3. 跨 IDE 索引所有权**: `IndexManager` 保存 requested/effective access；`IndexWriterLease` 决定唯一 writer，竞争方创建 read-only `IndexService`，并在原 writer 退出后于空闲时自动接管。Primary 切换先打开并持久化新服务再关闭旧服务；异步 dispose 会等待 lease 释放，`IndexService` generation 会终止旧扫描，防止切换后继续写库。物理删除在管理 lease 下拒绝重复 catalog 路径，并在 registry writer lease 内完成最终引用检查、提交与清理；兼容性的 DB move 是“不覆盖的 copy/repoint”（保留源文件），同时持有源/目标 lease，在同一 registry lease 内提交或回滚路径，拒绝 live WAL 与任何已有目标。
+**3. 跨 IDE 索引所有权**: `IndexManager` 保存 requested/effective access；`IndexWriterLease` 决定唯一 writer，竞争方创建 read-only `IndexService`，并在原 writer 退出后于空闲时自动接管。Primary 切换先打开并持久化新服务再关闭旧服务；异步 dispose 会等待 lease 释放，`IndexService` generation 会终止旧扫描，防止切换后继续写库。普通删除在管理 lease 下拒绝重复 catalog 路径，并在 registry writer lease 内完成最终引用检查、提交与清理；兼容性的 DB move 是“不覆盖的 copy/repoint”（保留源文件），同时持有源/目标 lease，在同一 registry lease 内提交或回滚路径，拒绝 live WAL 与任何已有目标。
 
 **4. Class 继承缓存**: `ClassHierarchyCacheManager` 仅在索引和搜索空闲时读取待更新源码，最多两个 Worker 只负责解析，完成后由扩展线程集中、分批提交 `class_hierarchy_*` 缓存表，并在批次间重新检查搜索/索引状态。只读或无缓存的旧 secondary index 不执行 schema 写入，打开继承树时改用一次内存解析。
 

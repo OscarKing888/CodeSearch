@@ -6,6 +6,9 @@ import { IndexManager } from '../src/index/IndexManager';
 import { IndexRegistry } from '../src/index/IndexRegistry';
 import { IndexService } from '../src/index/IndexService';
 import { IndexMeta } from '../src/index/types';
+import { indexDataPaths } from '../src/index/indexDiskUsage';
+import { acquireIndexWriterLease } from '../src/index/IndexWriterLease';
+import { SearchService } from '../src/search/SearchService';
 
 async function run(): Promise<void> {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-manager-'));
@@ -154,6 +157,7 @@ async function run(): Promise<void> {
   await runTopologyMutationTests();
   await runPromotionTopologyTests();
   await runDestructiveSafetyTests();
+  await runForceDeleteTests();
   await runConcurrentSamePathRegistryConvergenceTests();
   await runPeerAttachRegistryLandingTests();
 
@@ -469,6 +473,152 @@ async function runDestructiveSafetyTests(): Promise<void> {
     assert.strictEqual(fs.existsSync(`${rollbackDestination}.writer.lock`), false);
   } finally {
     await owner.dispose();
+    await manager.dispose();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+async function runForceDeleteTests(): Promise<void> {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-force-delete-'));
+  const root = path.join(temp, 'source');
+  fs.mkdirSync(root);
+  const source = path.join(root, 'keep.ts');
+  fs.writeFileSync(source, 'const forceMarker = true;\n'.repeat(90));
+  const manager = new IndexManager(path.join(temp, 'local'), 'force-delete');
+  const peer = new IndexRegistry(path.join(temp, 'peer'));
+  const registry = manager.getRegistry();
+  await manager.initialize();
+
+  try {
+    const primary = await manager.createPrimary(path.join(temp, 'primary.db'), [root]);
+    const primaryAlias = makeCatalogMeta('primary-alias', primary.getDbPath());
+    registry.upsert(primaryAlias);
+    await registry.save();
+    assert.strictEqual((await manager.forceDeleteIndex(primaryAlias)).status, 'primary');
+    assert.strictEqual(manager.getPrimary(), primary);
+    assert.ok(primary.getDatabase()?.open);
+
+    const dbPath = path.join(temp, 'target.db');
+    const secondary = await manager.attachSecondary(dbPath, { readOnly: false, rootDirs: [root] });
+    const alias = makeCatalogMeta('local-alias', dbPath);
+    registry.upsert(alias);
+    await registry.save();
+    peer.upsert(makeCatalogMeta('peer-alias', dbPath));
+    peer.upsert(makeCatalogMeta(alias.id, primary.getDbPath()));
+    await peer.save();
+
+    const stream = new SearchService(secondary).searchStreaming('forceMarker', {
+      caseSensitive: false, phraseSearch: true, contextLines: 0, maxResults: 90,
+      fuzzy: false, loose: false, looseGap: 10,
+    });
+    const first = await stream.next();
+    assert.ok(!first.done && first.value.hits.length > 0 && !first.value.done);
+    const connection = secondary.getDatabase()!;
+    try {
+      const result = await manager.forceDeleteIndex(alias, { peerRegistryPaths: [peer.getPath(), peer.getPath()] });
+      assert.strictEqual(result.status, 'deleted');
+      assert.strictEqual(connection.open, false, 'a suspended search must release its native handle');
+    } finally {
+      await stream.return(undefined);
+    }
+    assert.strictEqual(manager.getAttachedIndexes().length, 0);
+    for (const file of [...indexDataPaths(dbPath), `${dbPath}.writer.lock`]) assert.ok(!fs.existsSync(file));
+    assert.ok(fs.existsSync(source) && fs.existsSync(primary.getDbPath()));
+    assert.ok(!registry.getByDbPath(dbPath));
+    await peer.load();
+    assert.deepStrictEqual(peer.getAll().map(row => row.dbPath), [primary.getDbPath()]);
+    await assert.rejects(manager.attachSecondary(dbPath, { fileMustExist: true, readOnly: false, rootDirs: [root] }));
+    assert.ok(!fs.existsSync(dbPath), 'a stale writable binding must not recreate the deleted database');
+
+    const retry = makeCatalogMeta('retry', path.join(temp, 'retry.db'));
+    const writer = new IndexService(retry.dbPath);
+    await writer.initialize([root]);
+    const reader = new IndexService(retry.dbPath, { readOnly: true });
+    await reader.initialize([root]);
+    writer.dispose();
+    registry.upsert(retry);
+    await registry.save();
+    try {
+      const lock = await acquireIndexWriterLease(retry.dbPath, { label: 'Other IDE' });
+      assert.ok(lock.acquired);
+      try {
+        assert.deepStrictEqual(await manager.forceDeleteIndex(retry), { status: 'busy', owner: 'Other IDE' });
+      } finally {
+        await lock.lease.release();
+      }
+      assert.strictEqual((await manager.forceDeleteIndex(retry)).status, 'busy', 'a SQLite reader can outlive its writer');
+      assert.ok(registry.getById(retry.id) && fs.existsSync(retry.dbPath));
+    } finally {
+      reader.dispose();
+    }
+    const guard = `${retry.dbPath}.writer.lock.reclaim`;
+    fs.writeFileSync(guard, 'guard');
+    assert.strictEqual((await manager.forceDeleteIndex(retry)).status, 'busy');
+    assert.ok(fs.existsSync(guard) && registry.getById(retry.id));
+    fs.unlinkSync(guard);
+    assert.strictEqual((await manager.forceDeleteIndex(retry)).status, 'deleted');
+
+    const orphan = makeCatalogMeta('orphan', path.join(temp, 'orphan.db'));
+    registry.upsert(orphan);
+    await registry.save();
+    fs.writeFileSync(`${orphan.dbPath}-wal`, 'orphan WAL');
+    fs.mkdirSync(`${orphan.dbPath}-shm`);
+    await assert.rejects(manager.forceDeleteIndex(orphan), /regular file/);
+    assert.ok(registry.getById(orphan.id) && fs.existsSync(`${orphan.dbPath}-wal`));
+    fs.rmdirSync(`${orphan.dbPath}-shm`);
+    fs.writeFileSync(`${orphan.dbPath}-journal`, 'rollback journal');
+    assert.strictEqual((await manager.forceDeleteIndex(orphan)).status, 'deleted');
+    assert.ok(indexDataPaths(orphan.dbPath).every(file => !fs.existsSync(file)));
+
+    const moved = makeCatalogMeta('changed', path.join(temp, 'old.db'));
+    fs.writeFileSync(moved.dbPath, 'preserve');
+    registry.upsert(moved);
+    await registry.save();
+    const otherWindow = new IndexRegistry(path.dirname(registry.getPath()));
+    await otherWindow.load();
+    otherWindow.move(moved.id, primary.getDbPath());
+    await otherWindow.save();
+    assert.strictEqual((await manager.forceDeleteIndex(moved)).status, 'changed');
+    assert.strictEqual(fs.readFileSync(moved.dbPath, 'utf8'), 'preserve');
+    assert.strictEqual(registry.getById(moved.id)?.dbPath, primary.getDbPath());
+
+    const peerOnly = makeCatalogMeta('peer-only', path.join(temp, 'peer-only.db'));
+    const otherPeer = new IndexRegistry(path.join(temp, 'other-peer'));
+    const fromPeer = { source: 'peer' as const, peerRegistryPaths: [peer.getPath(), otherPeer.getPath()] };
+    fs.writeFileSync(peerOnly.dbPath, 'damaged index');
+    peer.upsert(peerOnly);
+    otherPeer.upsert(makeCatalogMeta('different-peer-id', peerOnly.dbPath));
+    await peer.save();
+    await otherPeer.save();
+    assert.strictEqual((await manager.forceDeleteIndex({ id: 'wrong-id', dbPath: peerOnly.dbPath }, fromPeer)).status, 'changed');
+    assert.strictEqual(fs.readFileSync(peerOnly.dbPath, 'utf8'), 'damaged index');
+    assert.strictEqual((await manager.forceDeleteIndex(peerOnly, fromPeer)).status, 'deleted');
+    assert.ok(!fs.existsSync(peerOnly.dbPath) && !registry.getById(peerOnly.id));
+    const pendingEdit = makeCatalogMeta('pending-local-edit', path.join(temp, 'pending.db'));
+    peer.upsert(pendingEdit);
+    await peer.refreshFromDisk();
+    await otherPeer.load();
+    assert.ok(!peer.getByDbPath(peerOnly.dbPath) && !otherPeer.getByDbPath(peerOnly.dbPath));
+    assert.ok(peer.getById(pendingEdit.id), 'refreshing the peer catalog must keep unsaved local edits');
+    assert.strictEqual(peer.getById(alias.id)?.dbPath, primary.getDbPath());
+
+    const vanished = makeCatalogMeta('vanished', path.join(temp, 'vanished', 'index.db'));
+    registry.upsert(vanished);
+    await registry.save();
+    const saveExclusive = registry.saveWithExclusiveHooks.bind(registry);
+    registry.saveWithExclusiveHooks = (prepare, afterWrite) => {
+      fs.mkdirSync(path.dirname(vanished.dbPath));
+      fs.writeFileSync(vanished.dbPath, 'recreated after lease check');
+      return saveExclusive(prepare, afterWrite);
+    };
+    try {
+      assert.strictEqual((await manager.forceDeleteIndex(vanished)).status, 'busy');
+      assert.strictEqual(fs.readFileSync(vanished.dbPath, 'utf8'), 'recreated after lease check');
+      assert.ok(registry.getById(vanished.id));
+    } finally {
+      registry.saveWithExclusiveHooks = saveExclusive;
+    }
+  } finally {
     await manager.dispose();
     fs.rmSync(temp, { recursive: true, force: true });
   }

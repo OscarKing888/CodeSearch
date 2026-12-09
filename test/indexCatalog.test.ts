@@ -110,6 +110,19 @@ async function run(): Promise<void> {
   assert.strictEqual(formatIndexSize(1024 ** 2, 'en'), '1 MB');
   assert.strictEqual(formatIndexSize(1.5 * 1024 ** 2, 'de'), '1,5 MB');
   assert.strictEqual(formatIndexSize(1024 ** 3, 'zh-TW'), '1 GB');
+
+  const bundles = ['zh-cn', 'zh-tw'].map(language => JSON.parse(fs.readFileSync(
+    path.join(__dirname, '..', 'l10n', `bundle.l10n.${language}.json`), 'utf8'
+  )) as Record<string, string>);
+  assert.deepStrictEqual(Object.keys(bundles[0]).sort(), Object.keys(bundles[1]).sort());
+  for (const bundle of bundles) {
+    for (const key of ['Disk usage', 'Unavailable', 'Force delete', 'Force delete “{0}”?']) {
+      assert.ok(bundle[key] && bundle[key] !== key, `missing translation for ${key}`);
+    }
+    for (const [message, translation] of Object.entries(bundle)) {
+      assert.deepStrictEqual((translation.match(/\{\d+\}/g) ?? []).sort(), (message.match(/\{\d+\}/g) ?? []).sort());
+    }
+  }
   console.log('indexCatalog tests passed');
 }
 

@@ -26,6 +26,17 @@ export class IndexRegistry {
     this.persistedIndexes = loaded.indexes.map(cloneIndexMeta);
   }
 
+  /** Pick up another window's removals without losing local edits or writing the catalog. */
+  refreshFromDisk(): Promise<void> {
+    const task = this.saveTail.then(async () => {
+      const latest = await this.readFromDisk();
+      this.data = { indexes: mergeIndexChanges(this.persistedIndexes, this.data.indexes, latest.indexes) };
+      this.persistedIndexes = latest.indexes;
+    });
+    this.saveTail = task.catch(() => undefined);
+    return task;
+  }
+
   save(): Promise<void> {
     const task = this.saveTail.then(() => this.saveOnce());
     this.saveTail = task.catch(() => undefined);
@@ -64,7 +75,11 @@ export class IndexRegistry {
       const prepared = prepare
         ? await prepare(merged)
         : (undefined as T);
-      await this.writeToDisk({ indexes: merged });
+      // A destructive operation can find a stale target or an already-clean
+      // peer registry. In either case there is no catalog change to publish.
+      if (!prepare || !isDeepStrictEqual(merged, latest.indexes)) {
+        await this.writeToDisk({ indexes: merged });
+      }
 
       // Synchronous registry mutations may happen while the filesystem write
       // is pending. Overlay those late changes onto the merged view and leave

@@ -80,6 +80,7 @@ async function testLoadPeerRegistryIndexes(): Promise<void> {
     const shared = peers.find((entry) => path.resolve(entry.meta.dbPath) === path.resolve(sharedDb));
     assert.ok(shared, 'shared db from peers must appear once');
     assert.strictEqual(shared.meta.id, 'vscode-shared', 'newest updatedAt meta wins');
+    assert.deepStrictEqual(shared.registryPaths.sort(), [cursorRegistry, vscodeRegistry].sort());
     assert.deepStrictEqual(
       shared.sources.sort(),
       ['cursor:oscarking888.ace-code-search', 'vscode:oscarking888.ace-code-search'].sort(),

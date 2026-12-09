@@ -704,6 +704,7 @@ async function doInitializeWorkspace(
     for (const secondary of storedBinding.secondaries) {
       try {
         const service = await indexManager.attachSecondary(secondary.dbPath, {
+          fileMustExist: true,
           name: secondary.name,
           readOnly: secondary.accessMode === 'readOnly',
           directoryMappings: secondary.directoryMappings,

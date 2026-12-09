@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 import { IndexManager } from '../index/IndexManager';
+import { UnexpectedIndexFileError } from '../index/indexFileDeletion';
+import { samePath } from '../index/sharedIndexStorage';
 import { withIndexDiskUsage } from '../index/indexDiskUsage';
 import { loadPeerRegistryIndexes, PeerIndexEntry } from '../index/indexDiscovery';
 import {
@@ -9,6 +11,7 @@ import {
   createStandaloneIndex,
   deleteIndex,
   detachIndex,
+  formatCandidateSource,
   getIndexListPayload,
   IndexManagementWorkspaceContext,
   IndexOperationResult,
@@ -121,6 +124,9 @@ export class IndexManagePanel {
     );
 
     this.panel.webview.html = this.getHtml(this.panel.webview);
+    this.panel.onDidChangeViewState(({ webviewPanel }) => {
+      if (webviewPanel.active) void this.sendIndexes(this.captureBinding());
+    });
     this.panel.onDidDispose(() => {
       this.panel = undefined;
     });
@@ -182,19 +188,19 @@ export class IndexManagePanel {
     return this.externalIndexes.some((entry) => entry.meta.id === id);
   }
 
-  private async refreshExternalIndexes(binding: IndexManageBinding): Promise<PeerIndexEntry[]> {
+  private async refreshExternalIndexes(binding: IndexManageBinding, reload = false): Promise<PeerIndexEntry[]> {
     const now = Date.now();
     if (
-      this.externalIndexesLoad === undefined &&
+      !reload && this.externalIndexesLoad === undefined &&
       now - this.externalIndexesLoadedAt < PEER_INDEX_CACHE_TTL_MS
     ) {
       return this.externalIndexes;
     }
-    if (!this.externalIndexesLoad) {
+    if (reload || !this.externalIndexesLoad) {
       const registryPath = binding.manager.getRegistry().getPath();
-      this.externalIndexesLoad = loadPeerRegistryIndexes(registryPath)
+      const load = loadPeerRegistryIndexes(registryPath)
         .then((entries) => {
-          if (this.isCurrentBinding(binding)) {
+          if (this.isCurrentBinding(binding) && this.externalIndexesLoad === load) {
             this.externalIndexes = entries;
             this.externalIndexesLoadedAt = Date.now();
           }
@@ -205,8 +211,9 @@ export class IndexManagePanel {
           return this.externalIndexes;
         })
         .finally(() => {
-          this.externalIndexesLoad = undefined;
+          if (this.externalIndexesLoad === load) this.externalIndexesLoad = undefined;
         });
+      this.externalIndexesLoad = load;
     }
     return this.externalIndexesLoad;
   }
@@ -216,7 +223,12 @@ export class IndexManagePanel {
       return;
     }
     const request = ++this.listRequest;
-    const externalIndexes = await this.refreshExternalIndexes(binding);
+    const [externalIndexes] = await Promise.all([
+      this.refreshExternalIndexes(binding),
+      // A peer can be replacing its registry. Keep the last readable local
+      // snapshot for display; deletion always revalidates under the registry lease.
+      binding.manager.getRegistry().refreshFromDisk().catch(() => undefined),
+    ]);
     if (!this.panel || !this.isCurrentBinding(binding)) {
       return;
     }
@@ -279,31 +291,26 @@ export class IndexManagePanel {
     binding: IndexManageBinding,
     error: string | null,
     successMsg?: string,
-    removedSecondaryDbPath?: string,
+    removal?: { dbPath: string; deleted?: boolean },
     requestId?: string
   ): Promise<void> {
     if (!this.isCurrentBinding(binding)) {
       return;
     }
+    try {
+      await saveWorkspaceIndexBinding(binding.manager, this.context, undefined, {
+        removedSecondaryDbPaths: !error && removal ? [removal.dbPath] : undefined,
+        deletedPrimaryDbPath: !error && removal?.deleted ? removal.dbPath : undefined,
+      });
+    } catch (cause) {
+      if (error || !removal?.deleted) throw cause;
+      error = vscode.l10n.t('The index was deleted, but the workspace binding could not be saved. {0}',
+        cause instanceof Error ? cause.message : String(cause));
+    }
     if (error) {
       await this.toast(binding, error, true, requestId);
     } else if (successMsg) {
       await this.toast(binding, successMsg, false, requestId);
-    }
-    if (!this.isCurrentBinding(binding)) {
-      return;
-    }
-    await saveWorkspaceIndexBinding(
-      binding.manager,
-      this.context,
-      undefined,
-      {
-        removedSecondaryDbPaths:
-          !error && removedSecondaryDbPath ? [removedSecondaryDbPath] : undefined,
-      }
-    );
-    if (!this.isCurrentBinding(binding)) {
-      return;
     }
     await this.sendIndexes(binding);
   }
@@ -335,10 +342,81 @@ export class IndexManagePanel {
     await this.sendIndexes(binding);
   }
 
+  private async confirmForceDelete(binding: IndexManageBinding, id: string, expectedPath: string): Promise<void> {
+    const { manager } = binding;
+    const local = manager.getIndexMeta(id);
+    const knownPeer = this.externalIndexes.find(entry => samePath(entry.meta.dbPath, expectedPath));
+    const meta = local ?? (knownPeer?.meta.id === id ? knownPeer.meta : undefined);
+    const changed = vscode.l10n.t('This index has changed. Refresh the list and try again.');
+    if (!meta || !samePath(meta.dbPath, expectedPath)) {
+      await this.toast(binding, changed, true);
+      await this.sendIndexes(binding);
+      return;
+    }
+    const target = { id, dbPath: meta.dbPath };
+    const primary = manager.getPrimary();
+    if (primary && samePath(primary.getDbPath(), target.dbPath)) {
+      await this.toast(binding, vscode.l10n.t('Choose a different Primary index before deleting this database.'), true);
+      return;
+    }
+    const action = vscode.l10n.t('Force delete');
+    const sources = new Set(knownPeer?.sources.map(formatCandidateSource));
+    if (local) sources.add(vscode.env.appName);
+    const sourceList = new Intl.ListFormat(vscode.env.language, { style: 'short' }).format(sources);
+    const choice = await vscode.window.showWarningMessage(
+      vscode.l10n.t('Force delete “{0}”?', meta.name),
+      {
+        modal: true,
+        detail: vscode.l10n.t(
+          'Database: {0}\nRegistered in: {1}\n\nThis closes matching Secondary indexes in this window and permanently deletes the database, its SQLite journals and matching entries in the known IDE catalogs. Your source files are kept.',
+          target.dbPath, sourceList
+        ),
+      },
+      action
+    );
+    if (choice !== action || !this.isCurrentBinding(binding)) return;
+
+    const peers = await this.refreshExternalIndexes(binding, true);
+    if (!this.isCurrentBinding(binding)) return;
+    const peer = peers.find(entry => samePath(entry.meta.dbPath, target.dbPath));
+    let error: string | null = null;
+    try {
+      const result = await manager.forceDeleteIndex(target, {
+        source: local ? 'local' : 'peer',
+        peerRegistryPaths: [...(knownPeer?.registryPaths ?? []), ...(peer?.registryPaths ?? [])],
+      });
+      switch (result.status) {
+        case 'primary':
+          error = vscode.l10n.t('Choose a different Primary index before deleting this database.');
+          break;
+        case 'changed':
+          error = changed;
+          break;
+        case 'busy':
+          error = result.owner
+            ? vscode.l10n.t('{0} is using this index. Close it there and retry.', result.owner)
+            : vscode.l10n.t('The index is locked. Close any IDE, CLI or MCP session using it and retry.');
+          break;
+      }
+    } catch (cause) {
+      error = cause instanceof UnexpectedIndexFileError
+        ? vscode.l10n.t('“{0}” is not a regular file. Verify the index path and retry.', cause.file)
+        : vscode.l10n.t('Could not finish deleting the index. Check file access and retry. {0}',
+          cause instanceof Error ? cause.message : String(cause));
+    }
+    if (!this.isCurrentBinding(binding)) return;
+    await this.refreshExternalIndexes(binding, true);
+    await this.afterMutation(
+      binding, error, vscode.l10n.t('Index files and references deleted.'),
+      { dbPath: target.dbPath, deleted: true }
+    );
+  }
+
   private async handleMessage(
     msg: {
       type: string;
       id?: string;
+      dbPath?: string;
       name?: string;
       text?: string;
       dirsText?: string;
@@ -352,7 +430,7 @@ export class IndexManagePanel {
     if (exclusive && this.activeOperationGeneration === binding.generation) {
       await this.toast(
         binding,
-        'Another index operation is still in progress',
+        vscode.l10n.t('Another index operation is still in progress'),
         true,
         msg.requestId
       );
@@ -458,8 +536,13 @@ export class IndexManagePanel {
             binding,
             await detachIndex(manager, msg.id),
             'Index detached',
-            dbPath
+            dbPath ? { dbPath } : undefined
           );
+        }
+        break;
+      case 'forceDelete':
+        if (typeof msg.id === 'string' && typeof msg.dbPath === 'string') {
+          await this.confirmForceDelete(binding, msg.id, msg.dbPath);
         }
         break;
       case 'delete':
@@ -467,28 +550,27 @@ export class IndexManagePanel {
           if (this.isExternalOnlyId(binding, msg.id)) {
             await this.afterMutation(
               binding,
-              'Delete this index from the IDE that registered it, or open it here first'
+              vscode.l10n.t('Delete this index from the IDE that registered it, or open it here first.')
             );
             break;
           }
           const meta = manager.getRegistry().getById(msg.id);
           if (meta) {
+            const action = vscode.l10n.t('Delete');
             const confirm = await vscode.window.showWarningMessage(
-              `Permanently delete index "${meta.name}"?`,
+              vscode.l10n.t('Permanently delete index “{0}”?', meta.name),
               {
                 modal: true,
-                detail:
-                  `Database: ${meta.dbPath}\n\n` +
-                  'The database and its SQLite index data will be deleted. This cannot be undone.',
+                detail: vscode.l10n.t('Database: {0}\n\nThe database and its SQLite index data will be permanently deleted.', meta.dbPath),
               },
-              'Delete'
+              action
             );
-            if (confirm === 'Delete' && this.isCurrentBinding(binding)) {
+            if (confirm === action && this.isCurrentBinding(binding)) {
               await this.afterMutation(
                 binding,
                 await deleteIndex(manager, msg.id, true),
-                'Index data deleted',
-                meta.dbPath
+                vscode.l10n.t('Index data deleted'),
+                { dbPath: meta.dbPath, deleted: true }
               );
             }
           }

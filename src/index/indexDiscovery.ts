@@ -27,6 +27,7 @@ export interface WorkspaceIndexCandidate {
 export interface PeerIndexEntry {
   meta: IndexMeta;
   sources: string[];
+  registryPaths: string[];
 }
 
 export function collectWorkspaceIndexCandidates(
@@ -148,6 +149,9 @@ export async function loadPeerRegistryIndexes(
       const dbKey = canonicalPathKey(meta.dbPath);
       const existing = byDbPath.get(dbKey);
       if (existing) {
+        if (!existing.registryPaths.includes(registry.path)) {
+          existing.registryPaths.push(registry.path);
+        }
         if (!existing.sources.includes(registry.source)) {
           existing.sources.push(registry.source);
         }
@@ -159,6 +163,7 @@ export async function loadPeerRegistryIndexes(
       byDbPath.set(dbKey, {
         meta,
         sources: [registry.source],
+        registryPaths: [registry.path],
       });
     }
   }

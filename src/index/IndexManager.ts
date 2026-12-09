@@ -6,7 +6,13 @@ import { IndexService } from './IndexService';
 import { DirectoryMapping, IndexMeta } from './types';
 import { PerIndexExcludes } from './excludePatterns';
 import { compareTokenSuggestions } from './tokenSuggestions';
-import { canonicalPathKey } from './sharedIndexStorage';
+import { canonicalPathKey, samePath } from './sharedIndexStorage';
+import {
+  acquireDeletionLease,
+  deleteIndexData,
+  ForceDeleteOptions,
+  removeRegisteredIndex,
+} from './indexFileDeletion';
 import {
   acquireIndexWriterLease,
   IndexWriterLease,
@@ -49,6 +55,10 @@ export interface AttachedIndex {
   service: IndexService;
 }
 
+export type ForceDeleteResult =
+  | { status: 'deleted' | 'primary' | 'changed' }
+  | { status: 'busy'; owner?: string };
+
 export interface IndexRuntimeAccess {
   requestedReadOnly: boolean;
   effectiveReadOnly: boolean;
@@ -66,6 +76,15 @@ export interface OpenPrimaryOptions {
   readOnly?: boolean;
   excludeRules?: PerIndexExcludes;
   directoryMappings?: DirectoryMapping[];
+}
+
+interface AttachSecondaryOptions {
+  name?: string;
+  readOnly?: boolean;
+  directoryMappings?: DirectoryMapping[];
+  rootDirs?: string[];
+  waitForInitialIndex?: boolean;
+  fileMustExist?: boolean;
 }
 
 interface OpenedService {
@@ -199,7 +218,8 @@ export class IndexManager extends EventEmitter {
   private async openService(
     meta: IndexMeta,
     rootDirs: string[],
-    requestedReadOnly: boolean
+    requestedReadOnly: boolean,
+    fileMustExist = false
   ): Promise<OpenedService> {
     this.assertActive();
     let lease: IndexWriterLease | undefined;
@@ -207,7 +227,7 @@ export class IndexManager extends EventEmitter {
     let effectiveReadOnly = requestedReadOnly;
 
     if (!requestedReadOnly) {
-      await fs.promises.mkdir(path.dirname(meta.dbPath), { recursive: true });
+      if (!fileMustExist) await fs.promises.mkdir(path.dirname(meta.dbPath), { recursive: true });
       let leaseResult: Awaited<ReturnType<typeof acquireIndexWriterLease>> | undefined;
       try {
         leaseResult = await acquireIndexWriterLease(meta.dbPath, {
@@ -275,7 +295,7 @@ export class IndexManager extends EventEmitter {
       if (effectiveReadOnly && !requestedReadOnly) {
         await this.initializeReaderAfterWriter(service, rootDirs);
       } else {
-        await service.initialize(rootDirs);
+        await service.initialize(rootDirs, fileMustExist);
       }
       this.assertActive();
     } catch (error) {
@@ -476,7 +496,7 @@ export class IndexManager extends EventEmitter {
       perIndexExcludes: metaToPerIndexExcludes(meta),
     });
     try {
-      await replacement.initialize(current.getRootDirs());
+      await replacement.initialize(current.getRootDirs(), true);
     } catch {
       replacement.dispose();
       await leaseResult.lease.release().catch(() => undefined);
@@ -668,6 +688,7 @@ export class IndexManager extends EventEmitter {
       if (attachedTarget) {
         try {
           await this.attachSecondaryUnlocked(attachedTarget.meta.dbPath, {
+            fileMustExist: true,
             name: attachedSnapshot!.meta.name,
             readOnly: attachedSnapshot!.requestedReadOnly,
             directoryMappings: attachedSnapshot!.meta.directoryMappings,
@@ -730,6 +751,7 @@ export class IndexManager extends EventEmitter {
     requestedReadOnly: boolean;
   }): Promise<void> {
     await this.attachSecondaryUnlocked(snapshot.meta.dbPath, {
+      fileMustExist: true,
       name: snapshot.meta.name,
       readOnly: snapshot.requestedReadOnly,
       directoryMappings: snapshot.meta.directoryMappings,
@@ -754,26 +776,14 @@ export class IndexManager extends EventEmitter {
 
   async attachSecondary(
     dbPath: string,
-    options?: {
-      name?: string;
-      readOnly?: boolean;
-      directoryMappings?: DirectoryMapping[];
-      rootDirs?: string[];
-      waitForInitialIndex?: boolean;
-    }
+    options?: AttachSecondaryOptions
   ): Promise<IndexService> {
     return this.runTopologyMutation(() => this.attachSecondaryUnlocked(dbPath, options));
   }
 
   private async attachSecondaryUnlocked(
     dbPath: string,
-    options?: {
-      name?: string;
-      readOnly?: boolean;
-      directoryMappings?: DirectoryMapping[];
-      rootDirs?: string[];
-      waitForInitialIndex?: boolean;
-    }
+    options?: AttachSecondaryOptions
   ): Promise<IndexService> {
     this.assertActive();
     const normalized = path.resolve(dbPath);
@@ -825,7 +835,7 @@ export class IndexManager extends EventEmitter {
       meta.updatedAt = Date.now();
     }
 
-    const opened = await this.openService(meta, meta.rootDirs, readOnly);
+    const opened = await this.openService(meta, meta.rootDirs, readOnly, options?.fileMustExist);
     const service = opened.service;
     if (options?.waitForInitialIndex !== false) {
       try {
@@ -923,29 +933,9 @@ export class IndexManager extends EventEmitter {
 
     let administrativeLease: IndexWriterLease | undefined;
     if (deleteFiles && meta) {
-      if (fs.existsSync(`${meta.dbPath}.writer.lock.reclaim`)) {
-        return false;
-      }
-      try {
-        const leaseResult = await acquireIndexWriterLease(meta.dbPath, {
-          label: `${this.writerLabel} (delete index)`,
-        });
-        if (!leaseResult.acquired) {
-          return false;
-        }
-        administrativeLease = leaseResult.lease;
-      } catch (error) {
-        const noIndexArtifacts = [
-          meta.dbPath,
-          `${meta.dbPath}-wal`,
-          `${meta.dbPath}-shm`,
-          `${meta.dbPath}.writer.lock`,
-          `${meta.dbPath}.writer.lock.reclaim`,
-        ].every((dataPath) => !fs.existsSync(dataPath));
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !noIndexArtifacts) {
-          throw error;
-        }
-      }
+      const result = await acquireDeletionLease(meta.dbPath, `${this.writerLabel} (delete index)`);
+      if (!result.acquired) return false;
+      administrativeLease = result.lease;
       if (administrativeLease && this.disposed) {
         await administrativeLease.release().catch(() => undefined);
         this.assertActive();
@@ -959,35 +949,17 @@ export class IndexManager extends EventEmitter {
       if (removed) {
         try {
           if (deleteFiles && meta) {
-            const deletePhysicalFile = await this.registry.saveWithExclusiveHooks(
-              (merged) =>
-                !merged.some(
-                  (item) =>
-                    canonicalPathKey(item.dbPath) === canonicalPathKey(meta.dbPath)
-                ),
-              async (deletePhysicalFile) => {
-                if (!deletePhysicalFile) {
-                  return;
-                }
-                physicalDeleteSucceeded = true;
-                for (const dataPath of [
-                  meta.dbPath,
-                  `${meta.dbPath}-wal`,
-                  `${meta.dbPath}-shm`,
-                ]) {
-                  try {
-                    await fs.promises.unlink(dataPath);
-                  } catch (error) {
-                    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-                      physicalDeleteSucceeded = false;
-                    }
-                  }
-                }
+            physicalDeleteSucceeded = await this.registry.saveWithExclusiveHooks(async (merged) => {
+              if (merged.some(item => samePath(item.dbPath, meta.dbPath))) return false;
+              this.assertActive();
+              try {
+                await deleteIndexData(meta.dbPath, administrativeLease, () => this.assertActive());
+              } catch {
+                merged.push(meta); // Keep a visible target for a retry or force deletion.
+                return false;
               }
-            );
-            if (!deletePhysicalFile) {
-              physicalDeleteSucceeded = false;
-            }
+              return true;
+            });
           } else {
             await this.registry.save();
           }
@@ -1001,6 +973,65 @@ export class IndexManager extends EventEmitter {
     } finally {
       await administrativeLease?.release().catch(() => undefined);
     }
+  }
+
+  async forceDeleteIndex(
+    target: Pick<IndexMeta, 'id' | 'dbPath'>,
+    { source = 'local', peerRegistryPaths = [] }: ForceDeleteOptions = {}
+  ): Promise<ForceDeleteResult> {
+    return this.runTopologyMutation(async () => {
+      this.assertActive();
+      const { id, dbPath } = target;
+      if (this.primary && samePath(this.primary.getDbPath(), dbPath)) return { status: 'primary' };
+      const attached = this.getAttachedIndexes().filter(({ service }) => samePath(service.getDbPath(), dbPath));
+      const attachedTarget = attached.some(({ service }) => service.id === id);
+      const meta = this.registry.getById(id);
+      if (source === 'local' && !attachedTarget && (!meta || !samePath(meta.dbPath, dbPath))) {
+        return { status: 'changed' };
+      }
+      if (source === 'peer' && !peerRegistryPaths.length) return { status: 'changed' };
+
+      // Keep our writer lease across closing the Secondary and deleting its files.
+      const writer = attached.find(({ service }) => this.writerLeases.has(service))?.service;
+      const ownedLease = writer && this.writerLeases.get(writer);
+      if (fs.existsSync(`${dbPath}.writer.lock.reclaim`)) return { status: 'busy' };
+      const access = ownedLease
+        ? { acquired: true as const, lease: ownedLease }
+        : await acquireDeletionLease(dbPath, `${this.writerLabel} (delete index)`);
+      if (!access.acquired) return { status: 'busy', owner: access.owner };
+      try {
+        const seen = new Set([canonicalPathKey(this.registry.getPath())]);
+        const peers: IndexRegistry[] = [];
+        for (const registryPath of peerRegistryPaths) {
+          const key = canonicalPathKey(registryPath);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          try {
+            await fs.promises.access(registryPath);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+            throw error;
+          }
+          peers.push(new IndexRegistry(path.dirname(registryPath)));
+        }
+        const removed = await removeRegisteredIndex(this.registry, peers, target, source, attachedTarget, async () => {
+          this.assertActive();
+          if (writer) this.writerLeases.delete(writer);
+          for (const { service } of attached) await this.detachSecondaryUnlocked(service.id);
+          await deleteIndexData(dbPath, access.lease, () => this.assertActive());
+        });
+        if (removed) this.emit('indexesChanged');
+        return { status: removed ? 'deleted' : 'changed' };
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED' || code === 'EBUSY') {
+          return { status: 'busy' };
+        }
+        throw error;
+      } finally {
+        if (!writer || !this.writerLeases.has(writer)) await access.lease?.release();
+      }
+    });
   }
 
   async renameIndex(id: string, name: string): Promise<boolean> {
@@ -1207,6 +1238,7 @@ export class IndexManager extends EventEmitter {
       if (meta && !this.secondaries.has(id)) {
         try {
           const service = await this.attachSecondary(meta.dbPath, {
+            fileMustExist: true,
             name: meta.name,
             readOnly: meta.readOnly,
             directoryMappings: meta.directoryMappings,

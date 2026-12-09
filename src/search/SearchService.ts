@@ -837,31 +837,34 @@ export class SearchService {
   ): AsyncGenerator<CandidateRow> {
     const yieldThrottle = new StreamYieldThrottle();
     const query = overrideQuery ?? this.buildCandidateQuery(ftsQuery, parsed);
+    const indexService = this.indexService;
 
     const iterateRows = async function* (
       sql: string,
       params: (string | number)[]
     ): AsyncGenerator<CandidateRow> {
-      const stmt = db.prepare(sql);
+      if (indexService.getDatabase() !== db) return;
+      const rows = db.prepare(sql).iterate(...params);
+      // A webview can be waiting for a batch acknowledgement while the user
+      // closes this index. Return the SQLite cursor before the connection closes.
+      const closeCursor = () => rows.return?.();
+      indexService.once('dispose', closeCursor);
       let rowIndex = 0;
-      for (const row of stmt.iterate(...params)) {
-        if (signal?.aborted) {
-          return;
+      try {
+        for (const row of rows) {
+          if (signal?.aborted) return;
+          rowIndex++;
+          if (rowIndex === 1 || rowIndex % 100 === 0) {
+            profileMark(rowIndex === 1 ? 'search_iterate_first_row' : 'search_iterate_row', {
+              rowIndex,
+              path: (row as CandidateRow).path,
+            });
+          }
+          yield row as CandidateRow;
+          await yieldThrottle.maybeYield();
         }
-        rowIndex++;
-        if (rowIndex === 1) {
-          profileMark('search_iterate_first_row', {
-            rowIndex,
-            path: (row as CandidateRow).path,
-          });
-        } else if (rowIndex % 100 === 0) {
-          profileMark('search_iterate_row', {
-            rowIndex,
-            path: (row as CandidateRow).path,
-          });
-        }
-        yield row as CandidateRow;
-        await yieldThrottle.maybeYield();
+      } finally {
+        indexService.off('dispose', closeCursor);
       }
     };
 

@@ -142,7 +142,7 @@ export class IndexService extends EventEmitter {
       this.status !== 'indexing';
   }
 
-  async initialize(rootDirs: string[]): Promise<void> {
+  async initialize(rootDirs: string[], fileMustExist = false): Promise<void> {
     this.disposed = false;
     const initializeGeneration = this.indexingGeneration;
     this.rootDirs = rootDirs;
@@ -156,11 +156,11 @@ export class IndexService extends EventEmitter {
       this.validateReadableSchema();
     } else {
       const dir = path.dirname(this.dbPath);
-      await fs.promises.mkdir(dir, { recursive: true });
+      if (!fileMustExist) await fs.promises.mkdir(dir, { recursive: true });
       if (this.disposed || initializeGeneration !== this.indexingGeneration) {
         throw new Error('Index service was disposed during initialization');
       }
-      this.db = openDatabase(this.dbPath);
+      this.db = openDatabase(this.dbPath, { fileMustExist });
       this.db.pragma('journal_mode = WAL');
       this.db.pragma('synchronous = NORMAL');
       this.db.exec(SCHEMA);
@@ -854,6 +854,7 @@ export class IndexService extends EventEmitter {
     this.upsertTokenStmt = undefined;
     this.tokenSuggestionsStmt = undefined;
     this.watcher.stop();
+    this.emit('dispose');
     if (db) {
       try {
         db.close();

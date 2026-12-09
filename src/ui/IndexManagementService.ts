@@ -552,6 +552,7 @@ export async function attachIndex(manager: IndexManager, id: string): Promise<st
   }
   try {
     const service = await manager.attachSecondary(meta.dbPath, {
+      fileMustExist: true,
       name: meta.name,
       readOnly: meta.readOnly || meta.rootDirs.length === 0,
       directoryMappings: meta.directoryMappings,
@@ -583,6 +584,7 @@ export async function attachExternalIndex(
   }
   try {
     const service = await manager.attachSecondary(meta.dbPath, {
+      fileMustExist: true,
       name: meta.name,
       readOnly: meta.readOnly || meta.rootDirs.length === 0,
       directoryMappings: meta.directoryMappings,
@@ -805,6 +807,7 @@ export async function browseAndAttachIndex(
       rootDirs = roots.map((uri) => uri.fsPath);
     }
     const service = await manager.attachSecondary(dbPath, {
+      fileMustExist: true,
       name: picked.candidate?.meta.name,
       readOnly: access.value,
       directoryMappings: picked.candidate?.meta.directoryMappings,
@@ -861,6 +864,7 @@ export async function saveWorkspaceIndexBinding(
   primarySource?: PrimaryIndexSource,
   options: {
     removedSecondaryDbPaths?: readonly string[];
+    deletedPrimaryDbPath?: string;
   } = {}
 ): Promise<WorkspaceIndexBindingV2> {
   const previous = normalizeWorkspaceIndexBinding(
@@ -901,7 +905,9 @@ export async function saveWorkspaceIndexBinding(
           rootDirs: primaryMeta?.rootDirs ?? primary.getRootDirs(),
           directoryMappings: primaryMeta?.directoryMappings,
         }
-      : previous.primary,
+      : options.deletedPrimaryDbPath && previous.primary && samePath(options.deletedPrimaryDbPath, previous.primary.dbPath)
+        ? undefined
+        : previous.primary,
     secondaries: mergeWorkspaceSecondaryBindings(
       attachedSecondaries,
       previous.secondaries,
