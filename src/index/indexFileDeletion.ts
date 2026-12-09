@@ -5,7 +5,7 @@ import { acquireIndexWriterLease, IndexWriterLease } from './IndexWriterLease';
 import { indexDataPaths } from './indexDiskUsage';
 import { samePath } from './sharedIndexStorage';
 import { IndexMeta } from './types';
-import { openDatabase } from '../native/betterSqlite3';
+import { openDatabase, SqliteDatabase } from '../native/betterSqlite3';
 
 export type DeletionLease =
   | { acquired: true; lease?: IndexWriterLease }
@@ -55,20 +55,25 @@ export async function deleteIndexData(
     }
     return;
   }
-  await checkIndexDataForDeletion(dbPath);
-  assertActive();
-  // Try the database first. If Windows reports an open handle, its WAL and SHM must survive.
-  for (const file of indexDataPaths(dbPath)) {
-    try {
-      await fs.promises.unlink(file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  const db = await lockIndexForDeletion(dbPath);
+  try {
+    assertActive();
+    // Windows refuses to unlink an open SQLite file, including our own handle.
+    // POSIX allows unlink, so hold the exclusive SQLite lock throughout removal.
+    if (process.platform === 'win32') db?.close();
+    for (const file of indexDataPaths(dbPath)) {
+      try {
+        await fs.promises.unlink(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
     }
+  } finally {
+    if (db?.open) db.close();
   }
 }
 
-/** Check SQLite readers too: POSIX allows unlinking files with live handles. */
-async function checkIndexDataForDeletion(dbPath: string): Promise<void> {
+async function lockIndexForDeletion(dbPath: string): Promise<SqliteDatabase | undefined> {
   let databaseExists = false;
   for (const file of indexDataPaths(dbPath)) {
     try {
@@ -86,12 +91,12 @@ async function checkIndexDataForDeletion(dbPath: string): Promise<void> {
     db.pragma('locking_mode = EXCLUSIVE');
     db.exec('BEGIN EXCLUSIVE');
     db.exec('ROLLBACK');
+    return db; // Exclusive locking mode retains the lock until close.
   } catch (error) {
+    db.close();
     // Force deletion also supports damaged, explicitly selected index files.
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'SQLITE_NOTADB' && code !== 'SQLITE_CORRUPT') throw error;
-  } finally {
-    db.close();
   }
 }
 

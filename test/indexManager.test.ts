@@ -7,7 +7,9 @@ import { IndexRegistry } from '../src/index/IndexRegistry';
 import { IndexService } from '../src/index/IndexService';
 import { IndexMeta } from '../src/index/types';
 import { indexDataPaths } from '../src/index/indexDiskUsage';
+import { deleteIndexData } from '../src/index/indexFileDeletion';
 import { acquireIndexWriterLease } from '../src/index/IndexWriterLease';
+import { openDatabase } from '../src/native/betterSqlite3';
 import { SearchService } from '../src/search/SearchService';
 
 async function run(): Promise<void> {
@@ -582,6 +584,8 @@ async function runForceDeleteTests(): Promise<void> {
     fs.unlinkSync(guard);
     assert.strictEqual((await manager.forceDeleteIndex(retry)).status, 'deleted');
 
+    await testReaderDuringDeletion(path.join(temp, 'late-reader.db'));
+
     const orphan = makeCatalogMeta('orphan', path.join(temp, 'orphan.db'));
     registry.upsert(orphan);
     await registry.save();
@@ -645,6 +649,37 @@ async function runForceDeleteTests(): Promise<void> {
   } finally {
     await manager.dispose();
     fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+async function testReaderDuringDeletion(dbPath: string): Promise<void> {
+  const db = openDatabase(dbPath);
+  db.pragma('journal_mode = WAL');
+  db.exec('CREATE TABLE marker (value INTEGER)');
+  db.close();
+  const access = await acquireIndexWriterLease(dbPath, { label: 'delete test' });
+  assert.ok(access.acquired);
+  const assertReaderBlocked = () => {
+    assert.throws(() => {
+      const reader = openDatabase(dbPath, { readonly: true, fileMustExist: true, timeout: 0 });
+      try {
+        reader.prepare('SELECT value FROM marker').all();
+      } finally {
+        reader.close();
+      }
+    }, (error: NodeJS.ErrnoException) => error.code === 'SQLITE_BUSY' || error.code === 'SQLITE_LOCKED');
+  };
+  const unlink = fs.promises.unlink;
+  fs.promises.unlink = async file => {
+    if (file === dbPath && process.platform !== 'win32') assertReaderBlocked();
+    return unlink(file);
+  };
+  try {
+    await deleteIndexData(dbPath, access.lease, assertReaderBlocked);
+    assert.ok(!fs.existsSync(dbPath));
+  } finally {
+    fs.promises.unlink = unlink;
+    await access.lease.release();
   }
 }
 
